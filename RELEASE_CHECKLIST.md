@@ -34,7 +34,7 @@ Status: PASS, FIXED (was failing, fixed on this branch), OPEN (needs a live run,
 | 9 | Non-default base, fork PR, shared head commit, cancelled run each leave a failing check (live) | OPEN | Unit-tested; needs live runs on the test repo |
 | 10 | Pusher lookup with the App token; low-tier merge under the full ruleset (live) | OPEN | Needs a live run |
 | 11 | End to end on the test repo with the release candidate SHA | PASS | Caller pinned at `f5387ac`. Low (PRs 46, 47), medium (PR 49, 0 of 1 approvals) and high (PR 48, 0 of 2) all posted the expected verdict on 2026-11-29. Rows 8, 9, 10 and 7d stay as they are |
-| 12 | v1.1.0 tag and release | OPEN | Needs Dusty's go-ahead after the PR merges |
+| 12 | v1.1.0 tag and release | OPEN | Dusty gave the go-ahead on 2026-11-29; the tag goes on the merge commit of the release docs PR |
 
 ## Residual risks for review
 
