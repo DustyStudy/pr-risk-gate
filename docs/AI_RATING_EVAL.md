@@ -165,7 +165,7 @@ So about 1.7 times the old cost with a warm cache and about 3.4 times with a col
 
 ## Second results
 
-`claude-sonnet-5-5`, 3 runs, on 2026-11-29, on the schema-checked script, with `claude` CLI 2.1.330 (the workflow pins 2.1.317, whose `--help` lists `--json-schema`; no rating was made with it).
+`claude-sonnet-5-5`, 3 runs, on 2026-11-29, on the schema-checked script, with `claude` CLI 2.1.330. The workflow pins 2.1.317: the eval was not run with it, but it made valid ratings on three live pull requests afterwards (see Test status in the README).
 
 | Number | Result |
 |---|---|
