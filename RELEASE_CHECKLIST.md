@@ -61,6 +61,7 @@ Unit tests use a stand-in `claude` (tests/test_ai_rate.py, tests/test_eval_ai_ra
 | Baseline | v1.1.0 (`502a786`) | From the v1.1.0 checklist, not rerun | 74 tests OK |
 | Gate code | `a82dac3` | GitHub Actions, push to `main` | CI green (lint, unit tests, gitleaks, zizmor, Trivy) |
 | Before the release docs | `339cd91` | ubuntu:24.04 container, fresh clone of `release/v1.2.0`, a script mirroring ci.yml's lint and test jobs | 111 tests OK; shellcheck 0.9.0 ok; ruff 0.16.9 (hash-pinned) clean; py_compile ok; zizmor 1.30.1 offline 0 findings; no event interpolation in `run:`; eval `--dry-run` ok. CI on `main` at this commit was green |
+| After the release docs | `395802d` | same | 111 tests OK; shellcheck, ruff, py_compile, zizmor (offline), interpolation check and eval `--dry-run` all clean |
 
 ## Review
 
