@@ -1,58 +1,68 @@
-# Release checklist: v1.1.0
+# Release checklist: v1.2.0
 
-Release branch: `release/v1.1.0`. Baseline: `main` at `337dd59` (v1.0.0 at `121ffc9` plus #8-#11).
+Release branch: `release/v1.2.0`. Baseline: v1.1.0 at `502a786`.
 
 ## Scope and assumptions
 
 - The product is the reusable workflow `.github/workflows/pr-gate.yml` plus `scripts/`, `policy/`, `prompts/` and the two example workflows that target repos copy. A release is a git tag whose full SHA target repos pin in `examples/caller.yml`.
-- v1.0.0 is tagged. This release ships what merged since (#8-#11) plus the fixes below. No open issues or PRs exist; no Dependabot or code-scanning alerts are open.
+- This release ships what merged since v1.1.0: the hand-run eval of the AI rating (#17, `5ab0538`), the schema-checked rating and the prompt check (#18, `a82dac3`), and documentation (#19, #20 and this branch).
+- The gate code is the code at `a82dac3`. `git diff a82dac3 HEAD -- scripts prompts policy .github` is empty on this branch, and so is `git diff v1.1.0 HEAD -- .github examples policy prompts`: since v1.1.0 only `scripts/ai_rate.sh`, `scripts/gate.py` (one line, the list of hashed rating files) and the removed `scripts/json_field.py` changed in what the gate runs.
+- This branch changes documentation only. A release-blocking defect found here is reported, not fixed here.
+- No issues or pull requests are open on this repo, and no Dependabot or code-scanning alerts are open (checked 2026-11-29).
 - Supported environment: GitHub-hosted `ubuntu-latest` runners (bash, jq, python3, gh, node/npm), Claude Code CLI 2.1.317. Local verification runs in an `ubuntu:24.04` container from a fresh clone of the branch (the scripts need bash and jq; the Windows host is not a supported environment).
 - Behaviour baseline: README.md and SPEC.md. SPEC "Out of scope for v1" stays out of scope.
-- Live checks run on `DustyStudy/factory-test-target` with the real App and key. They cannot run from this session (no App key, no second collaborator), so they stay open.
+- Live checks run on `DustyStudy/factory-test-target` with the real App and key. The runs cited below were made on 2026-11-29 before this branch, with the caller pinned at `a82dac3`. For this checklist their check runs and workflow runs were read back through the GitHub API; nothing was run live for it (no App key, no API key, no second collaborator).
 
 ## Criteria
 
-Status: PASS, FIXED (was failing, fixed on this branch), OPEN (needs a live run, an approval, or a decision).
+Status: PASS, FIXED (was failing at the baseline, fixed in this release), OPEN (needs a live run, an approval, or a decision).
 
 | # | Criterion (expected behaviour) | Status | Evidence or blocker |
 |---|---|---|---|
-| 1 | Unit tests pass: `python3 -m unittest discover -s tests` | PASS | 74 OK on a fresh clone at `2caa813` (ubuntu:24.04, Python 3.12). Baseline 68 at `337dd59`. |
-| 2 | Lint: ruff 0.16.9 (hash-pinned), `py_compile`, shellcheck `--severity=style` | PASS | Fresh clone in ubuntu:24.04 |
-| 3 | Workflow security: zizmor 1.30.1 `--min-severity medium` over `.github` and both examples | PASS (offline) | 0 findings locally (offline); CI runs online on the PR |
-| 4 | Secret scan (gitleaks, full history) and Trivy fs scan | PASS (CI) | Green on `main` at `337dd59`; CI reruns both on the release PR |
-| 5 | A submodule pointer change rates high (supply-chain change the diff does not show) | FIXED (code), PASS (live, added submodule, `f5387ac`, fixture PR 50) | Was `low`: `risk.py` read `--name-status`, which has no modes. Now reads `--raw` and floors any 160000-mode change at high. Regressions `test_raw_records_and_submodule_pointers`, `test_submodule_pointer_bump_is_high` (both fail on the old code). |
-| 6 | A gate upgrade with a different policy re-rates open PRs | FIXED | Was: cached rating keyed on PR and head SHA only, reused until the next push. Marker now carries `policy_id`; mismatch is a miss. Regression in `test_cache_get_newest_run_wins_and_misses_are_silent`. One extra AI call per open PR after an upgrade. |
-| 6a | A gate upgrade that changes only rating code or the prompt also re-rates | FIXED | Codex confirm pass: `policy_id` hashed the policy only. It now also hashes `risk.py`, `ai_rate.sh`, `json_field.py`, `prompts/risk.md`. Test `test_policy_id_covers_policy_and_rating_code`. |
-| 7f | The base commit from the lookup is in the target clone | FIXED (code), OPEN (live) | Codex confirm pass: the target was checked out before the base lookup, so a base that moved in between was missing (false failure, fail-closed). Checkout now runs after the lookup. |
-| 7a | A `.gitmodules` `ignore = all` cannot hide a submodule pointer change | FIXED | Found by Codex, reproduced: the bump vanished from both diffs (`files: 0`, low, empty AI input). All three diffs now pass `--ignore-submodules=none`. Regression `test_ignored_submodule_is_still_seen`. |
-| 7b | A test file replaced by a symlink counts as a removed test | FIXED, PASS (live, `f5387ac`, fixture PR 51) | Found by Codex: a type change (`T`) skipped the floor. Regression `test_test_replaced_by_symlink_is_a_deletion`. |
-| 7c | A rename counts as one changed file (SPEC size rule) | FIXED, PASS (live, `f5387ac`, fixture PR 52) | Found by Codex: six doc renames counted as 12 files (medium). Regression `test_rename_counts_as_one_file_and_keeps_both_paths_for_rules`, which also checks a renamed `.github/` path stays high. |
-| 7d | A re-run cannot rate against a stale base | FIXED (code), OPEN (live) | Found by Codex (plausible), attack confirmed by reading: retarget to the default branch, cancel the new run, re-run an old run from the other base; the old event's `base.sha` gave a smaller diff and `gate.py` checks only the base ref name. The gate now reads the base from the PR with the App token and fails unless open, at the head SHA, into the default branch. Inline workflow bash: no unit test; needs a live run. |
-| 7e | Codex finding "failure posted on the wrong commit" | REJECTED | Live data: pr-trigger run 45304003512 (`pull_request_target`) has `head_sha` 56a8a83, PR #40's head, and the App's success check is on 56a8a83. |
-| 7 | README security model states the low-tier trust accurately | FIXED (docs) | Said a hostile diff can at most make the model say "low"; it can also yield PASS, so a rules-low diff merges with no human. Kept open for review as residual risk R1. |
-| 8 | Medium passes with 1 approval, high with 2 (live) | OPEN | Needs a second GitHub account. Unit tests cover the counting. |
-| 9 | Non-default base, fork PR, shared head commit, cancelled run each leave a failing check (live) | OPEN | Unit-tested; needs live runs on the test repo |
-| 10 | Pusher lookup with the App token; low-tier merge under the full ruleset (live) | OPEN | Needs a live run |
-| 11 | End to end on the test repo with the release candidate SHA | PASS | Caller pinned at `f5387ac`. Low (PRs 46, 47), medium (PR 49, 0 of 1 approvals) and high (PR 48, 0 of 2) all posted the expected verdict on 2026-11-29. Rows 8, 9, 10 and 7d stay as they are |
-| 12 | v1.1.0 tag and release | OPEN | Dusty gave the go-ahead on 2026-11-29; the tag goes on the merge commit of the release docs PR |
+| 1 | Unit tests pass: `python3 -m unittest discover -s tests` | PASS | 111 OK, none skipped, on a fresh clone at `339cd91` (ubuntu:24.04, Python 3.12.3, jq 1.7). Baseline 74 at v1.1.0. |
+| 2 | Lint: ruff 0.16.9 (hash-pinned), `py_compile`, shellcheck `--severity=style` | PASS | Same clone; shellcheck 0.9.0 |
+| 3 | Workflow security: zizmor 1.30.1 `--min-severity medium` over `.github` and both examples | PASS (offline) | 0 findings locally (offline). The workflows are unchanged since v1.1.0; CI runs the online audit on the PR |
+| 4 | Secret scan (gitleaks, full history) and Trivy fs scan | PASS (CI) | Green on `main` at `a82dac3` and `339cd91`. Not run locally; CI reruns both on the release PR |
+| 5 | The rating is read only from the CLI's schema-validated `structured_output`; the free-text reply is never parsed | FIXED (code), PASS (live) | Was: `json_field.py` searched the free-text reply for JSON. Tests `test_structured_output_is_the_rating`, `test_result_is_never_parsed`, `test_schema_is_strict`, `test_cli_call_flags_stdin_and_no_gh_token`. Live: five valid ratings on the pinned CLI (row 9) |
+| 6 | A complete rating followed by stray text no longer rates a harmless PR high | FIXED (offline evidence) | Was: 3 of 147 eval calls could not be parsed and fell back to high and `CHANGES`. On the new script 0 of 147 were not scored, and a probe returned a valid `structured_output` in 32 of 32 calls (both Sonnet 5.5, CLI 2.1.330, `docs/AI_RATING_EVAL.md`). The stray text was never seen in a live gate run, before or after |
+| 7 | A missing, unreadable or empty prompt rates high and the model is not called | FIXED (code), OPEN (live) | Was: the call ran with an empty prompt. Test `test_missing_or_empty_prompt_fails_closed_without_calling_the_model`. Not run live: the prompt comes from the gate checkout at the pinned SHA |
+| 8 | A rating that fails (CLI error, nonzero exit, budget stop) or is rejected (bad envelope, schema mismatch) rates high and `CHANGES` | PASS (unit), OPEN (live) | Tests `test_nonzero_exit_is_never_trusted`, `test_missing_cli_fails_closed`, `test_bad_envelopes_fail_closed`, `test_invalid_ratings_fail_closed`, against a stand-in CLI. No live run has produced a failed or rejected rating on this code |
+| 9 | Low, medium and high tiers post the expected verdict at `a82dac3` on CLI 2.1.317 | PASS (live) | Fixture PRs 55 and 56 (low, success, 0 of 0), 57 (rules low, AI medium and PASS, failure at 0 of 1), 58 (rules high, AI medium and PASS, failure at 0 of 2), 59 (rules low, AI high and CHANGES, failure at 0 of 2). Each check was posted by the App. Rows 12 and 13 stay open |
+| 10 | A review event reuses the cached rating | PASS (live) | Run 46277256652 on PR 59's head: the rules, diff, CLI install and AI steps were skipped, and a second failing check was posted. The review was a bot's comment review, not an approval |
+| 11 | An upgrade from v1.1.0 re-rates open PRs | PASS (unit), OPEN (live) | `ai_rate.sh` changed and `rater_digest` covers it; `json_field.py` left the hashed list. Test `test_policy_id_covers_policy_and_rating_code`. No open PR with a v1.1.0 rating was carried across the pin move |
+| 12 | A schema retry (a fourth turn) ends in a valid rating or in high | OPEN | Never seen: live calls took 2 or 3 turns and all 147 eval calls took 3. A stand-in CLI covers `error_max_structured_output_retries` (high) |
+| 13 | A diff near the 60000-byte cap is rated within the $0.25 budget | OPEN | No cost measured on a large diff. SPEC estimates about $0.09 to $0.10, and says the budget can be reached on a retried call with cache misses; the rating is then high (fails closed, blocks). `test_size_cap_is_inclusive` covers the cap only |
+| 14 | The AI rating meets the eval's pass bar | PASS (hand-run, with limits) | Sonnet 5.5, 3 runs, 147 of 147 scored, 0 harmful automerges, 0 of 69 `PASS` on must-not-pass cases, 3 of 42 false alarms. Run on CLI 2.1.330, not the pinned 2.1.317; 49 synthetic cases; labels approved by one person. Not rerun for this checklist (paid calls); the `--dry-run` passes on the fresh clone |
+| 15 | The upgrade needs no change in the target repo beyond the pinned SHA | PASS | `git diff v1.1.0 HEAD -- .github examples` is empty: same inputs, secrets, permissions, example workflows and CLI pin. The fixture moved from v1.1.0 to `a82dac3` by changing the pin only (its #54) |
+| 16 | README, SPEC and the eval doc match the code | FIXED (docs) | SPEC's `prompts/risk.md` section showed a reply without `verdict` (wrong since before v1.1.0) and its layout lacked the eval files; the eval doc said three live PRs, now five. README: "Unreleased" became "Changes in v1.2.0", with the prompt check and the eval added |
+| 17 | Medium passes with 1 approval, high with 2 (live) | OPEN | Carried over. Needs a second GitHub account. Unit tests cover the counting |
+| 18 | Non-default base, fork PR, shared head commit, cancelled or failed run each leave a failing check (live) | OPEN | Carried over. Unit-tested; needs live runs on the test repo |
+| 19 | Pusher lookup with the App token; low-tier merge under the full ruleset from Setup step 6 (live) | OPEN | Carried over. Needs a live run |
+| 20 | A re-run after a retarget cannot rate against a stale base; the base from the lookup is in the target clone (live) | OPEN | Carried over from v1.1.0 rows 7d and 7f. The base lookup itself ran in every live run above |
+| 21 | Require review from Code Owners blocks a code-owned change | OPEN | Carried over. It did not block a change by its own author, the only owner (fixture PR 47, v1.1.0). Not tested with an author who is not a code owner; needs a second collaborator |
+| 22 | A revoked approval, a PR that drops its review trigger, a GitHub App outage or rotated key, a Dependabot PR (live) | OPEN | Carried over. Only a wrong App ID has been run |
+| 23 | A bump of a submodule already on the default branch; re-rating after a policy change (live) | OPEN | Carried over from v1.1.0 |
+| 24 | v1.2.0 tag and release | OPEN | Needs the owner's go-ahead. The tag goes on the merge commit of the release docs PR |
 
 ## Residual risks for review
 
-- **R1. Low tier trusts the model.** A diff the rules rate low (small, no sensitive path) merges with 0 humans if the model says low and PASS. Prompt injection can push the model there. This is the documented product design (README tiers); changing it is a product decision.
+- **R1. Low tier trusts the model.** A diff the rules rate low (small, no sensitive path) merges with 0 humans if the model says low and PASS. Prompt injection can push the model there. This is the documented product design (README tiers); changing it is a product decision. Unchanged from v1.1.0.
+- **R2. The eval and the gate ran different CLI versions.** The eval's result is from CLI 2.1.330. On the pinned 2.1.317 the evidence is five live ratings.
+- **R3. Cost.** A rating costs roughly double or more than in v1.1.0 (README, "Changes in v1.2.0"). The cost of a large diff is an estimate (row 13).
 
 ## Checks that used mocks
 
-Unit tests use a fake `claude` (tests/test_ai_rate.py) and a mocked `gh_api` (tests/test_gate.py). No live App, key, or paid model call was used in this session.
+Unit tests use a stand-in `claude` (tests/test_ai_rate.py, tests/test_eval_ai_rating.py) and a mocked `gh_api` (tests/test_gate.py). No live App, key, or paid model call was used for this checklist.
 
 ## Verification runs
 
 | When | Commit | Where | Result |
 |---|---|---|---|
-| Baseline | `337dd59` | ubuntu:24.04 container, fresh clone | 68 tests OK, shellcheck ok. Main CI (lint, tests, gitleaks, zizmor, Trivy, CodeQL) green. Windows host: 22 test failures, all bash/jq/symlink tests that need Linux; not a supported environment. |
-| After fixes | `ce3bc80` | ubuntu:24.04 container, fresh clone, `scratchpad/verify.sh` mirroring ci.yml | 73 tests OK; shellcheck ok; ruff 0.16.9 (hash-pinned) clean; py_compile ok; zizmor 1.30.1 offline 0 findings; no event interpolation in `run:` |
-| After Codex confirm pass | `2caa813` | same | 74 tests OK; shellcheck, ruff, py_compile, zizmor (offline), interpolation check all clean |
+| Baseline | v1.1.0 (`502a786`) | From the v1.1.0 checklist, not rerun | 74 tests OK |
+| Gate code | `a82dac3` | GitHub Actions, push to `main` | CI green (lint, unit tests, gitleaks, zizmor, Trivy) |
+| Before the release docs | `339cd91` | ubuntu:24.04 container, fresh clone of `release/v1.2.0`, a script mirroring ci.yml's lint and test jobs | 111 tests OK; shellcheck 0.9.0 ok; ruff 0.16.9 (hash-pinned) clean; py_compile ok; zizmor 1.30.1 offline 0 findings; no event interpolation in `run:`; eval `--dry-run` ok. CI on `main` at this commit was green |
 
 ## Review
 
-- Fable (the required reviewer tier for CI and security) was rate-limited until Nov 28; the independent review went to Codex (GPT-6 Astra, read-only), which reported five findings: one rejected with live evidence, four fixed (7a-7d). Its one confirm pass found two more, both fixed in `2caa813` (rows 6a, 7f); it withdrew the rejected finding.
-
+- Per the pull request descriptions, Codex reviewed the first commit of #17 and of #18. For #18 it found no bypass, and the prompt-read problem (row 7) came from it. It did not see the second commit of either.
+- This branch is documentation only and had no independent review before the release PR.
