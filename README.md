@@ -51,8 +51,8 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 ## Known limits
 
 - **Partly tested.** The main path runs live on the test repo (see Test status). Not yet confirmed: review-triggered runs (no review was submitted in testing), and everything listed as not tested there.
-- **A PR can edit its own review trigger.** `pull_request_review` runs the PR's copy of the trigger file, and there is no `pull_request_review_target`. A PR that removes that trigger keeps its earlier check result until its next push. CODEOWNERS on `.github/workflows/` and "Require review from Code Owners" on the ruleset make that edit visible and need security approval before merge.
-- **A failed mint leaves the earlier result standing.** If the App token cannot be minted (App outage, rotated key, wrong App ID), no failing check can be posted, and an older success on the SHA stays. Watch for `pr-risk-gate` runs that fail at the mint step.
+- **A PR can edit its own review trigger.** `pull_request_review` runs the PR's copy of the trigger file, and there is no `pull_request_review_target`. A PR that removes that trigger keeps its earlier check result until its next push. CODEOWNERS on `.github/workflows/` and "Require review from Code Owners" on the ruleset make that edit visible and are meant to require security approval before merge. With one maintainer who is both the PR author and the only code owner, GitHub did not enforce that in a live test (see Test status).
+- **A failed mint leaves the earlier result standing.** If the App token cannot be minted (App outage, rotated key, wrong App ID), no failing check can be posted, and an older success on the SHA stays. Confirmed live with a wrong App ID (see Test status). A commit pushed during the failure gets no check, so a ruleset that requires the check blocks it. Watch for `pr-risk-gate` runs that fail at the mint step.
 - **The pusher comes from the repository activity log.** The gate excludes whoever moved the PR branch to the head commit (`repos/R/activity`), since commit author and committer are set by the pusher. If no activity entry names the push (lookup error, or the log lags just after a push), no approval counts: medium and high fail until the next review event re-runs the gate, and low is unaffected.
 - **Repository administrators are trusted.** They can change the environment and its protection rules. Rotate the App key in GitHub and in the environment if it leaks.
 - **Workflows that run in the trusted context stay trusted.** Protect the default branch: changes to the trigger, the caller or the gate must go through reviewed merges.
@@ -80,7 +80,10 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 | What | Result |
 |---|---|
 | Unit tests (74) and CI on the gate repo (lint, gitleaks, zizmor, Trivy) | Pass on the `release/v1.1.0` branch from a fresh clone (Ubuntu 24.04); CI passed on `main` at `f5387ac` |
-| Unreleased v1.1.0 changes, live | **Not run yet.** The rows below ran on the v1.0.0 release candidate. The new base lookup and the rest need one live low and one medium PR at the v1.1.0 SHA |
+| Unreleased v1.1.0 changes, live at `f5387ac` (2026-11-29) | Partly run. Low tier posted success ([PR #46](https://github.com/DustyStudy/factory-test-target/pull/46), [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47)) and high tier failed at 0 of 2 approvals ([PR #48](https://github.com/DustyStudy/factory-test-target/pull/48)), so the new base lookup works on those. No medium PR, and none of the submodule, rename, symlink or re-rating changes, has run live |
+| Require review from Code Owners, `f5387ac`, test ruleset with 0 required approvals and the check pinned to the App | **Did not block a code-owned change by its own author.** [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47) changed `docs/security/`, whose only code owner is the PR author, the sole collaborator. The gate passed it as low with 0 of 0 approvals, GitHub reported it mergeable, and it merged as `73df73c` with no review. Two possible causes were not separated: the author being the only owner, or the zero approval count |
+| Wrong App ID (token mint fails), `f5387ac` | Behaves as documented. [Run 46266501642](https://github.com/DustyStudy/factory-test-target/actions/runs/46266501642) failed at the mint step and posted nothing. The earlier success on `9ade3f9` ([PR #46](https://github.com/DustyStudy/factory-test-target/pull/46)) stayed the newest App check, and GitHub still reported the PR as CLEAN. A commit pushed during the failure (`77eb4d5`) got no check and was blocked with every other check passing. After the ID was restored, the gate posted success on `77eb4d5`. This tested a wrong ID, not a GitHub App outage or a rotated key |
+| Earlier runs | The rows below ran on the v1.0.0 release candidate or earlier |
 | Trigger, caller, gate and App check, end to end | Pass: [PR #36](https://github.com/DustyStudy/factory-test-target/pull/36) (low tier) posted `pr-risk-gate` success as the App |
 | Environment secrets reach the reusable gate (App key and Anthropic key), with no repository-level copies | Pass: PR #36 mint and AI rating both succeeded |
 | High tier with AI review CHANGES | Fail as designed: [PR #37](https://github.com/DustyStudy/factory-test-target/pull/37) (dependency pin), 0 of 2 approvals |
@@ -93,10 +96,12 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 - A PR into a non-default base (should fail), and a fork PR (should fail).
 - A cancelled or failed run leaving a failing check rather than an earlier success.
 - The shared-commit refusal (two open PRs with the same head commit).
-- A mint failure, which posts nothing (see Known limits).
+- A GitHub App outage or a rotated App key (only a wrong App ID was run).
+- Whether Require review from Code Owners blocks a PR whose author is not a code owner, and whether that owner's approval unblocks it. Needs a second collaborator.
+- A revoked approval. Needs a second GitHub account.
 - A PR that drops its review trigger, and a retarget that re-runs the gate.
 - Rotating the App key.
-- A low-risk PR merging with 0 approvals under the full ruleset from Setup step 6 (code owners on security paths only, last-push approval off).
+- A low-risk PR on unowned paths merging under the exact ruleset from Setup step 6. [PR #46](https://github.com/DustyStudy/factory-test-target/pull/46) was CLEAN under the test ruleset above but was not merged, and the test ruleset was not a full copy of step 6.
 - The pusher lookup with the App's token (`repos/R/activity`, Metadata read), and an approval by the person who pushed the head commit not counting.
 
 ## Setup
