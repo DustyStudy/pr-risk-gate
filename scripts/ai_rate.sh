@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AI rating: one tool-less Claude call over the PR diff. Prints one JSON line: {"risk","verdict","reason"}.
+# AI rating: one schema-checked Claude call with no built-in tools over the PR diff. Prints one JSON line: {"risk","verdict","reason"}.
 # Fails closed: every failure path prints risk "high", verdict "CHANGES" and exits 0 (SPEC security rule 3).
 set -euo pipefail
 
@@ -20,21 +20,33 @@ diff_file="${DIFF_FILE:-}"
 [ "$(wc -c < "$diff_file")" -le 60000 ] || fallback "diff too large to rate"
 [ -n "${ANTHROPIC_API_KEY:-}" ] || fallback "AI rating disabled (no key)"
 
+# Read first: a failed $(cat) inside the claude arguments would not stop the call, only empty the prompt.
+prompt="$(cat "$here/../prompts/risk.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
+[[ "$prompt" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
+
 work="$(mktemp -d)" || fallback "AI rating unavailable: no temp dir"
 # `|| true`: under `set -e` a failed cleanup would replace the exit status, and this script always exits 0.
 trap 'rm -rf "$work" || true' EXIT
 
-# No tools and --bare, so the model cannot read the runner's files or environment.
+# Strict: the CLI validates the reply against this schema, and the jq checks below repeat it.
+schema='{"type":"object","properties":{"risk":{"type":"string","enum":["low","medium","high"]},"verdict":{"type":"string","enum":["PASS","CHANGES"]},"reason":{"type":"string"}},"required":["risk","verdict","reason"],"additionalProperties":false}'
+
+# No built-in tools (no file, shell or network access) and --bare, so the model cannot read the runner's files
+# or environment. Its only tool is the CLI's StructuredOutput, which carries the schema-checked reply.
+# --max-turns 4: a schema-checked reply took 3 turns in the probe, which leaves one for a schema retry.
 rc=0
-env -u GH_TOKEN claude -p "$(cat "$here/../prompts/risk.md")" --bare \
+env -u GH_TOKEN claude -p "$prompt" --bare \
   --model "$model" --effort "$effort" --tools "" \
-  --max-turns 2 --max-budget-usd "$budget" \
-  --output-format json < "$diff_file" > "$work/out.json" || rc=$?
+  --max-turns 4 --max-budget-usd "$budget" \
+  --output-format json --json-schema "$schema" < "$diff_file" > "$work/out.json" || rc=$?
 jq -c '{is_error, subtype, num_turns, total_cost_usd}' "$work/out.json" >&2 2>/dev/null || true
 # A nonzero exit is never trusted, even if it left output behind.
 [ "$rc" -eq 0 ] || fallback "AI rating unavailable: CLI exit $rc"
 
-reply="$(python3 "$here/json_field.py" "$work/out.json")" || fallback "AI rating unavailable: no valid reply"
+# The rating is read only from .structured_output of exactly one clean success envelope.
+# The free-text .result is never parsed, and malformed JSON is never repaired.
+reply="$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and .is_error == false and .subtype == "success") | .structured_output | select(type == "object")' "$work/out.json" 2>/dev/null)" \
+  || fallback "AI rating unavailable: no valid reply"
 # jq rebuilds the object, so only the three validated fields reach stdout, on one line.
-jq -ce 'select((.risk | IN("low", "medium", "high")) and (.verdict | IN("PASS", "CHANGES")) and (.reason | type == "string")) | {risk, verdict, reason}' <<<"$reply" \
+jq -ce 'select(keys == ["reason", "risk", "verdict"] and (.risk | IN("low", "medium", "high")) and (.verdict | IN("PASS", "CHANGES")) and (.reason | type == "string")) | {risk, verdict, reason}' <<<"$reply" \
   || fallback "AI rating unavailable: invalid rating"

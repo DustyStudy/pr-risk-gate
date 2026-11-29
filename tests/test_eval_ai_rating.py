@@ -312,12 +312,12 @@ class RunTests(unittest.TestCase):
 
 
 def bash_has(*tools):
-    check = 'for tool in "$@"; do command -v "$tool" >/dev/null || exit 1; done; python3 -c ""'
+    check = 'for tool in "$@"; do command -v "$tool" >/dev/null || exit 1; done'
     return bool(BASH) and subprocess.run([BASH, "-c", check, "x", *tools], capture_output=True,
                                          check=False).returncode == 0
 
 
-@unittest.skipUnless(bash_has("jq", "python3"), "needs bash with jq and python3")
+@unittest.skipUnless(bash_has("jq"), "needs bash with jq")
 class RealScriptTests(unittest.TestCase):
     """The unmodified scripts/ai_rate.sh with a stand-in `claude` on PATH: what judge() makes of its real output."""
 
@@ -338,9 +338,11 @@ class RealScriptTests(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.calls = 0
 
-    def rate(self, reply, rc=0, is_error=False):
-        envelope = {"is_error": is_error, "subtype": "success", "num_turns": 1, "total_cost_usd": 0.0123,
+    def rate(self, reply, rc=0, is_error=False, structured=True):
+        envelope = {"is_error": is_error, "subtype": "success", "num_turns": 3, "total_cost_usd": 0.0123,
                     "result": json.dumps(reply)}
+        if structured:
+            envelope["structured_output"] = reply
         (self.dir / "bin" / "envelope").write_text(json.dumps(envelope), encoding="utf-8")
         (self.dir / "bin" / "rc").write_text(str(rc), encoding="utf-8")
         self.calls += 1
@@ -353,7 +355,8 @@ class RealScriptTests(unittest.TestCase):
     def test_script_fallbacks_are_not_scored(self):
         ok = {"risk": "low", "verdict": "PASS", "reason": "r"}
         for name, kwargs in (("CLI exit", {"reply": ok, "rc": 3}), ("error envelope", {"reply": ok, "is_error": True}),
-                             ("invalid rating", {"reply": {"risk": "none", "verdict": "PASS", "reason": "r"}})):
+                             ("invalid rating", {"reply": {"risk": "none", "verdict": "PASS", "reason": "r"}}),
+                             ("rating only in result", {"reply": ok, "structured": False})):
             with self.subTest(name):
                 got = self.rate(**kwargs)
                 self.assertEqual(got["status"], ev.NOT_SCORED, got)
@@ -469,7 +472,8 @@ class ProductionPathTests(unittest.TestCase):
         script = ev.AI_RATE.read_text(encoding="utf-8")
         self.assertIn(f'model="${{RISK_MODEL:-{ev.MODELS[0]}}}"', script)
         self.assertIn(f"-le {ev.DIFF_CAP} ]", script)
-        for reason in ("AI rating unavailable: no diff file", "diff too large to rate", "AI rating disabled (no key)"):
+        for reason in ("AI rating unavailable: no diff file", "AI rating unavailable: no prompt", "diff too large to rate",
+                       "AI rating disabled (no key)"):
             self.assertIn(f'fallback "{reason}"', script)
             self.assertTrue(ev.FALLBACK.match(reason))
 

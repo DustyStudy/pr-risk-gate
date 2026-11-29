@@ -8,14 +8,14 @@ A merge gate that rates each pull request's risk and sets how many human approva
 | Medium | 1 | Most changes |
 | High | 2 | Requires CODEOWNERS sign-off on security-owned paths |
 
-Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no tools, that judges correctness and security as well as risk.
+Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
 
 Because low-risk changes need no human, the ruleset's native "required approving reviews" must be **0**. The gate enforces the counts, not GitHub.
 
 The rating comes from two sources, and the higher one wins:
 
 1. **Deterministic rules** (`policy/policy.json`): path rules for CI, infrastructure, auth, crypto, IAM, git plumbing and dependencies; diff size; deleted or shrunk tests; and a scan of added lines for secrets.
-2. **Claude**, with no tools, reading the diff once. It can only raise the rating.
+2. **Claude**, with no built-in tools, reading the diff once. It can only raise the rating.
 
 A dedicated GitHub App posts the `pr-risk-gate` check. The branch ruleset requires a result from that App.
 
@@ -39,8 +39,8 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **The App is the trusted source.** The branch ruleset pins the required check to the App, and the cache accepts check runs only from that App ID.
 - **The keys are only in the environment.** Repository secrets with the same names must not exist, or a branch workflow could read them. Setup below.
 - **PR code never runs in a trusted job.** The trigger job has no checkout, and the gate checks out the PR only to read git objects.
-- **The AI can only raise risk.** Final risk is the higher of the rule result and the AI result. An AI error, timeout, oversized diff, or unparseable reply counts as high.
-- **Prompt injection is contained, not solved.** The diff is untrusted. The model has no tools and runs with `--bare`, and its reply is parsed strictly. A hostile diff can at most make the model say "low" and "PASS", and the rules still apply. On a diff the rules also rate low, that means a merge with no human: the low tier trusts the model and the rules together.
+- **The AI can only raise risk.** Final risk is the higher of the rule result and the AI result. An AI error, timeout, oversized diff, or a reply that does not match the rating schema counts as high.
+- **Prompt injection is contained, not solved.** The diff is untrusted. The model has no built-in tools (no file, shell or network access) and runs with `--bare`; the only tool is the CLI's StructuredOutput, which carries the schema-checked reply. Only a reply the CLI validated against a fixed JSON schema is read. A hostile diff can at most make the model say "low" and "PASS", and the rules still apply. On a diff the rules also rate low, that means a merge with no human: the low tier trusts the model and the rules together.
 - **Approvals count only from people with write access.** An approval counts only if it is the reviewer's latest submitted review, is on the current head commit, is not from the PR author, the head commit's author or committer, or whoever pushed the head commit, is not from a bot, and comes from a user whose repository permission is admin, maintain or write.
 - **A reply in a review thread counts as a new review.** GitHub records a comment reply as a COMMENTED review, so a reviewer who approves and then replies "thanks" loses the approval until they approve again. This is stricter than GitHub's own branch protection, on purpose.
 - **Fail closed.** A rule error posts a failing check. A missing API key rates the PR high.
@@ -56,10 +56,18 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **The pusher comes from the repository activity log.** The gate excludes whoever moved the PR branch to the head commit (`repos/R/activity`), since commit author and committer are set by the pusher. If no activity entry names the push (lookup error, or the log lags just after a push), no approval counts: medium and high fail until the next review event re-runs the gate, and low is unaffected.
 - **Repository administrators are trusted.** They can change the environment and its protection rules. Rotate the App key in GitHub and in the environment if it leaks.
 - **Workflows that run in the trusted context stay trusted.** Protect the default branch: changes to the trigger, the caller or the gate must go through reviewed merges.
+- **The CLI version is not part of the rating fingerprint.** After a change to the Claude Code pin alone, cached ratings are reused until the PR's next push.
 - **Rating re-rolls.** A marker-less failure as the newest App check forces a fresh AI rating. The deterministic floor still applies.
 - **Dependabot PRs.** It is not known whether a Dependabot run can read the App key. If it cannot, its check fails at the mint step, which is fail-closed. Verify this on a live run.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
+
+## Unreleased (after v1.1.0)
+
+- **The AI rating is schema-checked.** `ai_rate.sh` passes a strict JSON schema to the CLI (`--json-schema`) and reads the rating only from the CLI's validated `structured_output`. Before, it searched the model's free-text reply for JSON; Sonnet 5.5 sometimes ended that reply with a stray `,"`, which rated a harmless pull request high and `CHANGES` (3 of 147 calls in the eval). A reply that fails the schema still rates high. `scripts/json_field.py` is gone, and `ai_rate.sh` no longer needs `python3`.
+- **Open PRs get re-rated.** The rating code changed, so cached ratings from v1.1.0 are not reused. Expect one fresh AI rating per open PR after you move the caller's pin.
+- **A rating costs more.** The schema adds a second request per call. In a 32-call probe a call cost $0.0053 on average ($0.0035 with a warm prompt cache, $0.0071 with a cold one), against about $0.0021 in the eval before. The eval on the new script cost $0.005 per pull request. The $0.25 budget per call is unchanged.
+- **Not live-tested.** See Test status.
 
 ## Changes in v1.1.0
 
@@ -83,6 +91,7 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 | v1.1.0 changes, live at `f5387ac` (2026-11-29) | Partly run. Low tier posted success ([PR #46](https://github.com/DustyStudy/factory-test-target/pull/46), [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47)) and high tier failed at 0 of 2 approvals ([PR #48](https://github.com/DustyStudy/factory-test-target/pull/48)), so the new base lookup works on those. Medium tier failed as designed at 0 of 1 approvals ([PR #49](https://github.com/DustyStudy/factory-test-target/pull/49), 11 changed docs files at `bd492b3`, rules medium, AI low and PASS); the same PR at 10 files (`49305f3`) rated low and passed, so the size threshold behaves as SPEC states (over 10). The submodule, symlink and rename changes ran as designed ([PR #50](https://github.com/DustyStudy/factory-test-target/pull/50), [PR #51](https://github.com/DustyStudy/factory-test-target/pull/51), [PR #52](https://github.com/DustyStudy/factory-test-target/pull/52)): a new submodule with `ignore = all` was reported as a pointer change and rated high, a test replaced by a symlink counted as a deleted test and rated high, and one rename plus nine new files counted as ten files and rated low. A submodule pointer with no `.gitmodules` entry failed the gate at checkout with an error and no rating (fails closed). A bump of a submodule already on the default branch, and re-rating after a policy change, have not run live |
 | Require review from Code Owners, `f5387ac`, test ruleset with 0 required approvals and the check pinned to the App | **Did not block a code-owned change by its own author.** [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47) changed `docs/security/`, whose only code owner is the PR author, the sole collaborator. The gate passed it as low with 0 of 0 approvals, GitHub reported it mergeable, and it merged as `73df73c` with no review. Two possible causes were not separated: the author being the only owner, or the zero approval count |
 | Wrong App ID (token mint fails), `f5387ac` | Behaves as documented. [Run 46266501642](https://github.com/DustyStudy/factory-test-target/actions/runs/46266501642) failed at the mint step and posted nothing. The earlier success on `9ade3f9` ([PR #46](https://github.com/DustyStudy/factory-test-target/pull/46)) stayed the newest App check, and GitHub still reported the PR as CLEAN. A commit pushed during the failure (`77eb4d5`) got no check and was blocked with every other check passing. After the ID was restored, the gate posted success on `77eb4d5`. This tested a wrong ID, not a GitHub App outage or a rotated key |
+| Schema-checked AI rating (unreleased) | **Unit-tested and probed, not live-tested.** Unit tests run the real `ai_rate.sh` against a stand-in CLI. A probe of the same CLI call with `--json-schema` returned a validated `structured_output` in 32 of 32 calls (Sonnet 5.5, four synthetic cases, CLI 2.1.330, 2026-11-29). The eval was rerun on it and met its pass bar ([docs/AI_RATING_EVAL.md](docs/AI_RATING_EVAL.md)). It has not run through the workflow. The pinned CLI 2.1.317 lists `--json-schema` in its help, but no rating has been made with that version: if the call fails there, every rating is high until the pin moves |
 | Earlier runs | The rows below ran on the v1.0.0 release candidate or earlier |
 | Trigger, caller, gate and App check, end to end | Pass: [PR #36](https://github.com/DustyStudy/factory-test-target/pull/36) (low tier) posted `pr-risk-gate` success as the App |
 | Environment secrets reach the reusable gate (App key and Anthropic key), with no repository-level copies | Pass: PR #36 mint and AI rating both succeeded |
@@ -129,4 +138,4 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 python -m unittest discover -s tests -v
 ```
 
-How good the AI rating is, is a separate question: [docs/AI_RATING_EVAL.md](docs/AI_RATING_EVAL.md) describes a hand-run eval on synthetic pull requests. It has not been run yet.
+How good the AI rating is, is a separate question: [docs/AI_RATING_EVAL.md](docs/AI_RATING_EVAL.md) describes a hand-run eval on synthetic pull requests and its results.

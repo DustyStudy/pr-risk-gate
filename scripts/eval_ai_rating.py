@@ -49,7 +49,7 @@ BASE_ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR"
             "TMP", "TMPDIR", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "LANG", "LC_ALL")
 NET_ENV = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS",
            "SSL_CERT_FILE")
-TOOLS = ("jq", "python3", "claude", "cat", "wc", "mktemp", "rm", "dirname", "env")  # what ai_rate.sh runs
+TOOLS = ("jq", "claude", "cat", "wc", "mktemp", "rm", "dirname", "env")  # what ai_rate.sh runs
 SCORED, NOT_SCORED = "scored", "not_scored"
 
 
@@ -151,9 +151,7 @@ def preflight(bash: str | None) -> str:
         sys.exit("bash not found; pass --bash PATH (on Windows: the bash.exe of Git for Windows)")
     check = ('test -f "$1" || { echo "cannot read $1 (is this WSL\'s bash? use Git for Windows\' bash.exe)"; exit 3; }; '
              'shift; for tool in "$@"; do command -v "$tool" >/dev/null || { echo "$tool is not on PATH"; exit 3; }; '
-             'done; [ "$(python3 -c "print(40 + 2)" 2>/dev/null | tr -d "\\r")" = 42 ] '
-             '|| { echo "python3 is on PATH but does not run (the Windows Store stub?)"; exit 3; }; '
-             'claude --version')
+             'done; claude --version')
     env = {k: v for k, v in call_env(None).items() if k != KEY_VAR}
     try:
         r = subprocess.run([bash, "-c", check, "preflight", AI_RATE.as_posix(), *TOOLS], env=env,

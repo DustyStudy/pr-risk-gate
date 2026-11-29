@@ -165,6 +165,23 @@ class PayloadTests(unittest.TestCase):
         with mock.patch.object(gate, "RATER_FILES", ("missing.py",)), self.assertRaises(OSError):
             gate.rater_digest()
 
+    def test_rater_digest_changes_with_each_rating_file(self):
+        # ai_rate.sh holds the model flags, the JSON schema and the validation, so it must be one of them.
+        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "risk.md"})
+        with tempfile.TemporaryDirectory() as tmp:
+            here = os.path.join(tmp, "scripts")
+            os.makedirs(os.path.join(tmp, "prompts"))
+            os.mkdir(here)
+            for f in gate.RATER_FILES:
+                with open(os.path.join(gate.HERE, f), "rb") as src, open(os.path.join(here, f), "wb") as dst:
+                    dst.write(src.read())
+            with mock.patch.object(gate, "HERE", here):
+                for f in gate.RATER_FILES:
+                    before = gate.rater_digest()
+                    with open(os.path.join(here, f), "ab") as fh:
+                        fh.write(b"\n")
+                    self.assertNotEqual(before, gate.rater_digest(), f)
+
     def test_payload_and_marker_round_trip(self):
         r = rating("high", "medium")
         p = gate.build_check_payload(POLICY, 7, HEAD, r, {"bob"}, False, "high", 2)
