@@ -33,7 +33,7 @@ Status: PASS, FIXED (was failing, fixed on this branch), OPEN (needs a live run,
 | 8 | Medium passes with 1 approval, high with 2 (live) | OPEN | Needs a second GitHub account. Unit tests cover the counting. |
 | 9 | Non-default base, fork PR, shared head commit, cancelled run each leave a failing check (live) | OPEN | Unit-tested; needs live runs on the test repo |
 | 10 | Pusher lookup with the App token; low-tier merge under the full ruleset (live) | OPEN | Needs a live run |
-| 11 | End to end on the test repo with the release candidate SHA | OPEN | Needs the release candidate pinned in the test repo's caller and one low and one medium PR, as for v1.0.0 |
+| 11 | End to end on the test repo with the release candidate SHA | PASS | Caller pinned at `f5387ac`. Low (PRs 46, 47), medium (PR 49, 0 of 1 approvals) and high (PR 48, 0 of 2) all posted the expected verdict on 2026-11-29. Rows 8, 9, 10 and 7d stay as they are |
 | 12 | v1.1.0 tag and release | OPEN | Needs Dusty's go-ahead after the PR merges |
 
 ## Residual risks for review
