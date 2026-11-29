@@ -61,7 +61,9 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
 
-## Changes in v1.1.0
+## Unreleased: changes planned for v1.1.0
+
+These are on `main` and not tagged. The latest release is v1.0.0 (`121ffc9`), which does not include them.
 
 - **Submodule pointer changes rate high.** A gitlink bump pulls in code the diff does not show. It used to rate low, and a `.gitmodules` `ignore = all` hid it from both the rules and the AI.
 - **A test replaced by a symlink counts as a removed test** (high).
@@ -69,7 +71,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **The gate rates against the PR's current base**, read from the PR with the App token, not the base in the event. Re-running an old run after a retarget can no longer rate a smaller diff.
 - **A gate upgrade re-rates open PRs.** The cached rating is bound to the policy it was made under. Expect one fresh AI rating per open PR after you move the caller's pin.
 
-Upgrade: set the caller's pinned SHA to the v1.1.0 release commit. No setup, permission or secret changes.
+Upgrade, once v1.1.0 is tagged: set the caller's pinned SHA to that release commit. No setup, permission or secret changes.
 
 ## Test status
 
@@ -77,8 +79,8 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 
 | What | Result |
 |---|---|
-| Unit tests (74) and CI on the gate repo (lint, gitleaks, zizmor, Trivy) | Pass on the v1.1.0 branch from a fresh clone (Ubuntu 24.04); CI reruns on the release PR |
-| v1.1.0 changes, live | **Not run yet.** The rows below ran on the v1.0.0 release candidate. The new base lookup and the rest need one live low and one medium PR at the v1.1.0 SHA |
+| Unit tests (74) and CI on the gate repo (lint, gitleaks, zizmor, Trivy) | Pass on the `release/v1.1.0` branch from a fresh clone (Ubuntu 24.04); CI passed on `main` at `f5387ac` |
+| Unreleased v1.1.0 changes, live | **Not run yet.** The rows below ran on the v1.0.0 release candidate. The new base lookup and the rest need one live low and one medium PR at the v1.1.0 SHA |
 | Trigger, caller, gate and App check, end to end | Pass: [PR #36](https://github.com/DustyStudy/factory-test-target/pull/36) (low tier) posted `pr-risk-gate` success as the App |
 | Environment secrets reach the reusable gate (App key and Anthropic key), with no repository-level copies | Pass: PR #36 mint and AI rating both succeeded |
 | High tier with AI review CHANGES | Fail as designed: [PR #37](https://github.com/DustyStudy/factory-test-target/pull/37) (dependency pin), 0 of 2 approvals |
