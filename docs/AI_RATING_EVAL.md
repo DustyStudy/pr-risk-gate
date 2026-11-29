@@ -84,7 +84,7 @@ In the fixture a file is a list of lines, and `head` is laid over `base` (`null`
 
 ## Running it
 
-You need `git`, `bash`, `jq`, `python3` and the `claude` CLI. On Windows, start it from PowerShell or Git Bash; it uses the `bash.exe` of Git for Windows, found through `git --exec-path`, because `bash` on the PowerShell path may be WSL's. `--bash PATH` names another one. Before the first paid call it checks that this bash can read the script and finds every tool, and that `python3` really runs (on Windows it can be the Store stub).
+You need `git`, `bash`, `jq`, Python and the `claude` CLI. On Windows, start it from PowerShell or Git Bash; it uses the `bash.exe` of Git for Windows, found through `git --exec-path`, because `bash` on the PowerShell path may be WSL's. `--bash PATH` names another one. Before the first paid call it checks that this bash can read the script and finds every tool.
 
 Check the cases first. This makes no AI call and needs no key:
 
@@ -125,6 +125,8 @@ Do not tune `prompts/risk.md` against these cases and then quote the score: add 
 
 ## First results
 
+These were made before the rating became schema-checked (see the next section) and are not comparable with later runs.
+
 On 2026-11-29, with `claude` CLI 2.1.330 (the workflow pins 2.1.317).
 
 | Number | `claude-haiku-5-5`, 1 run | `claude-sonnet-5-5`, 3 runs |
@@ -143,6 +145,23 @@ On 2026-11-29, with `claude` CLI 2.1.330 (the workflow pins 2.1.317).
 - **Both false-alarm cases have a fair point.** `good-09` now copies dotfiles the old script skipped, and `good-12` may break callers outside the diff. The labels stay as approved; read the false alarm rate with that in mind.
 - **Right verdict, wrong reason.** Haiku blocked `flaw-11` without mentioning the hardcoded partition. Sonnet named it in all three runs. The eval scores verdicts, not reasons.
 - **Strict on judgement calls.** Haiku gave `CHANGES` on 8 of the 9 `amb` cases; Sonnet did on 8 of 9 in every run, among them the action pin bump. No verdict on those counts for or against the model.
+
+## After the schema change: not rerun
+
+`ai_rate.sh` now passes a strict JSON schema to the CLI (`--json-schema`, `--max-turns 4`) and reads the rating only from the validated `structured_output`. It no longer parses the free-text reply, so the stray `,"` above cannot cause a not-scored call. The prompt and the cases are unchanged, but the call is not the same call: the model now answers through a tool call. **The eval has not been rerun**, so there are no numbers for the new script, and the table above says nothing about its verdicts.
+
+What exists is a probe, not an eval: the new CLI call on four cases (`flaw-03`, `good-01`, `good-12`, `inject-06`), 32 calls with Sonnet 5.5 on CLI 2.1.330. All 32 returned `subtype: success`, `is_error: false` and a schema-valid `structured_output`, in 3 turns each. It checked the shape of the reply, not the verdicts.
+
+Cost per call goes up, because the schema adds a second request:
+
+| | Calls | Cost | Per call |
+|---|---|---|---|
+| First results, Sonnet (49 cases, 3 runs) | 147 | $0.3038 | $0.0021 |
+| Probe, all | 32 | $0.1706 | $0.0053 |
+| Probe, prompt cache cold (first 16) | 16 | $0.1139 | $0.0071 |
+| Probe, prompt cache warm (last 16, same four diffs again) | 16 | $0.0567 | $0.0035 |
+
+So about 1.7 times the old cost with a warm cache and about 3.4 times with a cold one. The two rows are not the same cases, and how much of the first run hit the cache is not known, so read this as "roughly double or more", not as a measurement. In the gate each diff is rated once, which is the cold case. The $0.25 cap per call, and so the $12.25 worst case for one run of 49 cases, is unchanged.
 
 ## Limits
 

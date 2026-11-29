@@ -12,8 +12,8 @@ A `pull_request` trigger workflow in the target repo does nothing and has no sec
 
 1. The gate's code, policy and scripts come from THIS repo at the pinned workflow SHA (`job.workflow_sha`). The gate runs in `workflow_run` context, so the workflow file itself is the default branch's, never the PR's.
 2. The AI rating can only RAISE risk. Final risk = max(deterministic, ai) by rank low < medium < high.
-3. Fail closed. Deterministic risk error -> failing check. AI error, timeout, budget stop, nonzero CLI exit, unparseable output, or diff over the size cap -> AI risk = high.
-4. The diff is untrusted data. The model gets no tools (`--tools ""`), `--bare`, and its output is parsed strictly. Never execute PR code. The gate runs no code from the PR checkout; it only reads git objects.
+3. Fail closed. Deterministic risk error -> failing check. AI error, timeout, budget stop, nonzero CLI exit, a reply the CLI did not validate against the rating schema, or diff over the size cap -> AI risk = high.
+4. The diff is untrusted data. The model gets no tools (`--tools ""`), `--bare`, and only its schema-validated structured output is read, then checked again. Its free-text reply is never parsed, and malformed JSON is never repaired. Never execute PR code. The gate runs no code from the PR checkout; it only reads git objects.
 5. Never print secret values. Secret scan reports file and line only.
 6. Only same-repository PRs into the default branch are rated. A run whose head repository differs from the base repository, that has no PR attached, or whose PR targets another branch, posts a failing check (App-posted) and stops.
 7. An approval counts only if: the user's LATEST submitted review is APPROVED (PENDING reviews are ignored; COMMENTED and DISMISSED replace an earlier approval), its `commit_id` equals the PR head SHA, the user is not the PR author, not the head commit's author or committer, and not an actor of a `repos/R/activity` entry on the PR's head branch whose `after` is the head SHA (the pusher; if no such entry is found or the lookup fails, no approval counts), the user's `user.type` is not Bot, the review's `author_association` is OWNER, MEMBER or COLLABORATOR, and the user's repository permission (`repos/R/collaborators/LOGIN/permission`) is admin, maintain or write. A failed permission lookup means that user does not count.
@@ -32,8 +32,7 @@ policy/policy.json                   rules, thresholds, approvals per risk
 prompts/risk.md                      AI rating prompt
 scripts/risk.py                      deterministic risk (CLI + pure functions)
 scripts/gate.py                      approvals, App-only cache, shared-commit check, check run
-scripts/ai_rate.sh                   calls Claude once, prints rating JSON
-scripts/json_field.py                copied unchanged from DustyStudy/issue-factory
+scripts/ai_rate.sh                   calls Claude once with a JSON schema, prints rating JSON
 tests/test_risk.py, tests/test_gate.py, tests/test_ai_rate.py
 .github/workflows/pr-gate.yml        reusable gate (workflow_call), runs in workflow_run context
 .github/workflows/ci.yml             this repo's own CI
@@ -68,8 +67,12 @@ CLI: `python3 scripts/risk.py --policy POLICY.json --base BASE_SHA --head HEAD_S
 
 Env in: `DIFF_FILE`, `RISK_MODEL` (default `claude-sonnet-5-5`), `RISK_EFFORT` (default `medium`), `RISK_BUDGET` (default `0.25`). The prompt is `prompts/risk.md`, resolved from the script's own directory.
 - Missing diff file -> high. Diff over 60000 bytes -> high, model not called. No `ANTHROPIC_API_KEY` -> high, "AI rating disabled (no key)".
-- Calls: `env -u GH_TOKEN claude -p "$(cat prompts/risk.md)" --bare --model "$RISK_MODEL" --effort "$RISK_EFFORT" --tools "" --max-turns 2 --max-budget-usd "$RISK_BUDGET" --output-format json < "$DIFF_FILE"`. Its exit status is captured; any nonzero -> high, even with output.
-- Output validated with `json_field.py` and jq. Prints exactly one JSON line `{"risk","verdict","reason"}`, where `verdict` is `PASS` or `CHANGES`. Every fallback prints `risk: high, verdict: CHANGES`. Always exit 0, including when temp-dir cleanup fails.
+- Calls: `env -u GH_TOKEN claude -p "$(cat prompts/risk.md)" --bare --model "$RISK_MODEL" --effort "$RISK_EFFORT" --tools "" --max-turns 4 --max-budget-usd "$RISK_BUDGET" --output-format json --json-schema "$schema" < "$DIFF_FILE"`. Its exit status is captured; any nonzero -> high, even with output.
+- `$schema` is inline in the script, so `rater_digest` covers it: an object with exactly `risk` (`low`, `medium`, `high`), `verdict` (`PASS`, `CHANGES`) and `reason` (string), all required, `additionalProperties: false`. The CLI enforces it through an injected StructuredOutput tool call, which is why a clean reply takes 3 turns; `--max-turns 4` leaves one turn for a schema retry.
+- The rating is read only from `.structured_output`, and only when the CLI's output is exactly one JSON object whose `is_error` is exactly `false` and whose `subtype` is exactly `"success"`. Anything else -> high, "AI rating unavailable: no valid reply": a missing, `null`, array or string `structured_output`, `subtype` `error_max_structured_output_retries`, a missing `is_error`. `.result` is never parsed, even when it holds a valid rating.
+- jq then repeats the schema on `.structured_output` (the three keys and no other, the enums, `reason` a string) and rebuilds the object. A mismatch -> high, "AI rating unavailable: invalid rating".
+- Prints exactly one JSON line `{"risk","verdict","reason"}`, where `verdict` is `PASS` or `CHANGES`. Every fallback prints `risk: high, verdict: CHANGES` with fixed text. Always exit 0, including when temp-dir cleanup fails. One summary line `{is_error, subtype, num_turns, total_cost_usd}` goes to stderr.
+- Cost: the diff is sent on every turn. A 60000-byte diff is about 34000 tokens (estimate: 0.56 tokens per byte, the densest of the four probe cases). At the rates the probe was billed (input $2, cache write $2.50, cache read $0.10, output $10 per million tokens) that is about $0.09 for the normal two requests and about $0.10 with retries, under the $0.25 budget. The budget can be reached if the prompt cache misses on every request of a retried call (four uncached requests, $0.27 or more) or the diff tokenises near one token per byte; the CLI then stops and the rating is high. Not measured on a large diff.
 
 ### prompts/risk.md
 
@@ -81,7 +84,7 @@ Subcommands:
 
 1. `python3 scripts/gate.py rating-cache get --repo OWNER/REPO --pr N --sha SHA --app-id ID`
    - Lists check runs on SHA named `policy.check_name` whose `app.id` equals `--app-id`. Newest (highest id) wins.
-   - Reads the marker `<!-- pr-risk-gate-rating: {...} -->` from that run's `output.text`. The marker holds the rating plus `"pr": N` and `"policy"` (`policy_id`: a short sha256 of the policy JSON with sorted keys plus `rater_digest`, the sha256 of `risk.py`, `ai_rate.sh`, `json_field.py` and `prompts/risk.md`).
+   - Reads the marker `<!-- pr-risk-gate-rating: {...} -->` from that run's `output.text`. The marker holds the rating plus `"pr": N` and `"policy"` (`policy_id`: a short sha256 of the policy JSON with sorted keys plus `rater_digest`, the sha256 of `risk.py`, `ai_rate.sh` (which holds the rating schema) and `prompts/risk.md`).
    - Prints the rating JSON (`{"deterministic","ai"}`, without `pr` and `policy`) only if the marker's `pr` equals `--pr` and its `policy` equals the current policy's `policy_id`, so a gate upgrade re-rates open PRs. Otherwise prints nothing. Exit 0 except on argument errors.
 
 2. `python3 scripts/gate.py run --repo OWNER/REPO --pr N --head-sha SHA --app-id ID --base-ref BRANCH --policy POLICY.json --rating RATING.json`
