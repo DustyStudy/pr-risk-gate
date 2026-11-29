@@ -68,12 +68,12 @@ The gate code in v1.2.0 is the code at `a82dac3`, where the live tests below ran
 
 - **The AI rating is schema-checked.** `ai_rate.sh` passes a strict JSON schema to the CLI (`--json-schema`) and reads the rating only from the CLI's validated `structured_output`. Before, it searched the model's free-text reply for JSON; Sonnet 5.5 sometimes ended that reply with a stray `,"`, which rated a harmless pull request high and `CHANGES` (3 of 147 calls in the eval). A reply that fails the schema still rates high.
 - **A missing or empty prompt fails closed.** If `prompts/risk.md` cannot be read, or is empty, the PR rates high and the model is not called. Before, the call still ran, with an empty prompt.
-- **Open PRs get re-rated.** The rating code changed, so cached ratings from v1.1.0 are not reused. Expect one fresh AI rating per open PR after you move the caller's pin.
+- **Open PRs are re-rated on their next gate run.** The rating code changed, so cached ratings from v1.1.0 are not reused. Moving the caller's pin starts no run by itself: an open PR keeps its v1.1.0 result until its next push, review, reopening or edit. Expect one fresh AI rating per open PR.
 - **A rating costs more.** The schema adds a second request per call. In a 32-call probe a call cost $0.0053 on average ($0.0035 with a warm prompt cache, $0.0071 with a cold one), against about $0.0021 in the eval before. The eval on the new script cost $0.005 per pull request, and the five live ratings cost $0.0051 to $0.0110 each. The $0.25 budget per call is unchanged. No large diff has been measured.
 - **A hand-run eval of the AI rating was added.** `scripts/eval_ai_rating.py` runs the real `ai_rate.sh` on 49 synthetic pull requests. The gate workflow does not run it, and CI runs only its unit tests. On the schema-checked script Sonnet 5.5 met the eval's pass bar in three runs, with CLI 2.1.330, not the pinned 2.1.317. Results and limits: [docs/AI_RATING_EVAL.md](docs/AI_RATING_EVAL.md).
 - **`scripts/json_field.py` is removed.** `ai_rate.sh` checks the reply with `jq` and no longer needs `python3`. `risk.py` and `gate.py` still do.
 
-Upgrade: set the caller's pinned SHA to that release commit. No setup, permission or secret changes: the gate workflow's inputs, secrets and permissions, both example workflows and the Claude Code pin (2.1.317) are the same as in v1.1.0.
+Upgrade: set the caller's pinned SHA to that release commit. Then trigger a run on each open PR (a push, a review, or an edit of its title), or its earlier result stands. No setup, permission or secret changes: the gate workflow's inputs, secrets and permissions, both example workflows and the Claude Code pin (2.1.317) are the same as in v1.1.0.
 
 ## Changes in v1.1.0
 
