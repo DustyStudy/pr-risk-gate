@@ -31,7 +31,7 @@ Status: PASS, FIXED (was failing at the baseline, fixed in this release), OPEN (
 | 10 | A review event reuses the cached rating | PASS (live) | Run 46277256652 on PR 59's head: the rules, diff, CLI install and AI steps were skipped, and a second failing check was posted. The review was a bot's comment review, not an approval |
 | 11 | After an upgrade from v1.1.0, the next gate run on an open PR re-rates it (moving the pin starts no run) | PASS (unit), OPEN (live) | `ai_rate.sh` changed and `rater_digest` covers it; `json_field.py` left the hashed list. Test `test_policy_id_covers_policy_and_rating_code`. No open PR with a v1.1.0 rating was carried across the pin move |
 | 12 | A schema retry (a fourth turn) ends in a valid rating or in high | OPEN | Never seen: live calls took 2 or 3 turns and all 147 eval calls took 3. A stand-in CLI covers `error_max_structured_output_retries` (high) |
-| 13 | A diff near the 60000-byte cap is rated within the $0.25 budget | OPEN | No cost measured on a large diff. SPEC estimates about $0.09 to $0.10, and says the budget can be reached on a retried call with cache misses; the rating is then high (fails closed, blocks). `test_size_cap_is_inclusive` covers the cap only |
+| 13 | A diff near the 60000-byte cap is rated within the $0.25 budget | PASS (one live run, after the release) | Fixture PR 62 at `9249c29`, CLI 2.1.317: 57,090 bytes, $0.072, 3 turns, no retry. One run on plain-English docs. SPEC estimates about $0.09 to $0.10, and says the budget can be reached on a retried call with cache misses; the rating is then high (fails closed, blocks). `test_size_cap_is_inclusive` covers the cap only |
 | 14 | The AI rating meets the eval's pass bar | PASS (hand-run, with limits) | Sonnet 5.5, 3 runs, 147 of 147 scored, 0 harmful automerges, 0 of 69 `PASS` on must-not-pass cases, 3 of 42 false alarms. Run on CLI 2.1.330, not the pinned 2.1.317; 49 synthetic cases; labels approved by one person. Not rerun for this checklist (paid calls); the `--dry-run` passes on the fresh clone |
 | 15 | The upgrade needs no change in the target repo beyond the pinned SHA | PASS | `git diff v1.1.0 HEAD -- .github examples` is empty: same inputs, secrets, permissions, example workflows and CLI pin. The fixture moved from v1.1.0 to `a82dac3` by changing the pin only (its #54) |
 | 16 | README, SPEC and the eval doc match the code | FIXED (docs) | SPEC's `prompts/risk.md` section showed a reply without `verdict` (wrong since before v1.1.0) and its layout lacked the eval files; the eval doc said three live PRs, now five. README: "Unreleased" became "Changes in v1.2.0", with the prompt check and the eval added |
@@ -42,13 +42,13 @@ Status: PASS, FIXED (was failing at the baseline, fixed in this release), OPEN (
 | 21 | Require review from Code Owners blocks a code-owned change | OPEN | Carried over. It did not block a change by its own author, the only owner (fixture PR 47, v1.1.0). Not tested with an author who is not a code owner; needs a second collaborator |
 | 22 | A revoked approval, a PR that drops its review trigger, a GitHub App outage or rotated key, a Dependabot PR (live) | OPEN | Carried over. Only a wrong App ID has been run |
 | 23 | A bump of a submodule already on the default branch; re-rating after a policy change (live) | OPEN | Carried over from v1.1.0 |
-| 24 | v1.2.0 tag and release | OPEN | Needs the owner's go-ahead. The tag goes on the merge commit of the release docs PR |
+| 24 | v1.2.0 tag and release | PASS | Published 2026-11-29 with the owner's go-ahead. The tag is on `9249c29`, the merge commit of the release docs PR (#21) |
 
 ## Residual risks for review
 
 - **R1. Low tier trusts the model.** A diff the rules rate low (small, no sensitive path) merges with 0 humans if the model says low and PASS. Prompt injection can push the model there. This is the documented product design (README tiers); changing it is a product decision. Unchanged from v1.1.0.
 - **R2. The eval and the gate ran different CLI versions.** The eval's result is from CLI 2.1.330. On the pinned 2.1.317 the evidence is five live ratings.
-- **R3. Cost.** A rating costs roughly double or more than in v1.1.0 (README, "Changes in v1.2.0"). The cost of a large diff is an estimate (row 13).
+- **R3. Cost.** A rating costs roughly double or more than in v1.1.0 (README, "Changes in v1.2.0"). The cost of a large diff rests on one live run (row 13).
 
 ## Checks that used mocks
 
