@@ -56,7 +56,7 @@ class AiRateTests(unittest.TestCase):
         with open(self.diff, "w", encoding="utf-8") as f:
             f.write("diff --git a/x b/x\n+hello\n")
 
-    def rate(self, out="", rc=0, key="test-key", diff=None):
+    def rate(self, out="", rc=0, key="test-key", diff=None, script=SCRIPT):
         env = {
             "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
             "HOME": self.dir.name,
@@ -66,7 +66,7 @@ class AiRateTests(unittest.TestCase):
         }
         if key is not None:
             env["ANTHROPIC_API_KEY"] = key
-        r = subprocess.run([BASH, SCRIPT], env=env, capture_output=True, text=True, check=False)
+        r = subprocess.run([BASH, script], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)  # always exits 0
         lines = r.stdout.splitlines()
         self.assertEqual(len(lines), 1, r.stdout)  # exactly one JSON line
@@ -133,6 +133,26 @@ class AiRateTests(unittest.TestCase):
             f.write(b"x" * 60001)
         self.assertFallback(self.rate(), "too large")
         self.assertFalse(os.path.exists(os.path.join(self.dir.name, "args")))
+
+    def test_missing_or_empty_prompt_fails_closed_without_calling_the_model(self):
+        # A copy of the script tree, so the real prompt is not touched.
+        tree = os.path.join(self.dir.name, "tree")
+        os.makedirs(os.path.join(tree, "scripts"))
+        os.mkdir(os.path.join(tree, "prompts"))
+        script = shutil.copy(SCRIPT, os.path.join(tree, "scripts", "ai_rate.sh"))
+        prompt = os.path.join(tree, "prompts", "risk.md")
+        for name, text in (("missing", None), ("empty", ""), ("whitespace only", " \n\t\n")):
+            with self.subTest(name):
+                if text is not None:
+                    with open(prompt, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(text)
+                # The fake CLI would answer low and PASS if it were called.
+                self.assertFallback(self.rate(envelope(OK), script=script), "AI rating unavailable: no prompt")
+                self.assertFalse(os.path.exists(os.path.join(self.dir.name, "args")))
+        with open(prompt, "w", encoding="utf-8", newline="\n") as f:
+            f.write("Rate this diff.\n")
+        self.assertEqual(self.rate(envelope(OK), script=script), OK)
+        self.assertEqual(self.args()[self.args().index("-p") + 1], "Rate this diff.")
 
     def test_size_cap_is_inclusive(self):
         with open(self.diff, "wb") as f:

@@ -472,7 +472,8 @@ class ProductionPathTests(unittest.TestCase):
         script = ev.AI_RATE.read_text(encoding="utf-8")
         self.assertIn(f'model="${{RISK_MODEL:-{ev.MODELS[0]}}}"', script)
         self.assertIn(f"-le {ev.DIFF_CAP} ]", script)
-        for reason in ("AI rating unavailable: no diff file", "diff too large to rate", "AI rating disabled (no key)"):
+        for reason in ("AI rating unavailable: no diff file", "AI rating unavailable: no prompt", "diff too large to rate",
+                       "AI rating disabled (no key)"):
             self.assertIn(f'fallback "{reason}"', script)
             self.assertTrue(ev.FALLBACK.match(reason))
 

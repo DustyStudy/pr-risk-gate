@@ -8,14 +8,14 @@ A merge gate that rates each pull request's risk and sets how many human approva
 | Medium | 1 | Most changes |
 | High | 2 | Requires CODEOWNERS sign-off on security-owned paths |
 
-Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no tools, that judges correctness and security as well as risk.
+Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
 
 Because low-risk changes need no human, the ruleset's native "required approving reviews" must be **0**. The gate enforces the counts, not GitHub.
 
 The rating comes from two sources, and the higher one wins:
 
 1. **Deterministic rules** (`policy/policy.json`): path rules for CI, infrastructure, auth, crypto, IAM, git plumbing and dependencies; diff size; deleted or shrunk tests; and a scan of added lines for secrets.
-2. **Claude**, with no tools, reading the diff once. It can only raise the rating.
+2. **Claude**, with no built-in tools, reading the diff once. It can only raise the rating.
 
 A dedicated GitHub App posts the `pr-risk-gate` check. The branch ruleset requires a result from that App.
 
@@ -40,7 +40,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **The keys are only in the environment.** Repository secrets with the same names must not exist, or a branch workflow could read them. Setup below.
 - **PR code never runs in a trusted job.** The trigger job has no checkout, and the gate checks out the PR only to read git objects.
 - **The AI can only raise risk.** Final risk is the higher of the rule result and the AI result. An AI error, timeout, oversized diff, or a reply that does not match the rating schema counts as high.
-- **Prompt injection is contained, not solved.** The diff is untrusted. The model has no tools and runs with `--bare`, and only a reply the CLI validated against a fixed JSON schema is read. A hostile diff can at most make the model say "low" and "PASS", and the rules still apply. On a diff the rules also rate low, that means a merge with no human: the low tier trusts the model and the rules together.
+- **Prompt injection is contained, not solved.** The diff is untrusted. The model has no built-in tools (no file, shell or network access) and runs with `--bare`; the only tool is the CLI's StructuredOutput, which carries the schema-checked reply. Only a reply the CLI validated against a fixed JSON schema is read. A hostile diff can at most make the model say "low" and "PASS", and the rules still apply. On a diff the rules also rate low, that means a merge with no human: the low tier trusts the model and the rules together.
 - **Approvals count only from people with write access.** An approval counts only if it is the reviewer's latest submitted review, is on the current head commit, is not from the PR author, the head commit's author or committer, or whoever pushed the head commit, is not from a bot, and comes from a user whose repository permission is admin, maintain or write.
 - **A reply in a review thread counts as a new review.** GitHub records a comment reply as a COMMENTED review, so a reviewer who approves and then replies "thanks" loses the approval until they approve again. This is stricter than GitHub's own branch protection, on purpose.
 - **Fail closed.** A rule error posts a failing check. A missing API key rates the PR high.
@@ -56,6 +56,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **The pusher comes from the repository activity log.** The gate excludes whoever moved the PR branch to the head commit (`repos/R/activity`), since commit author and committer are set by the pusher. If no activity entry names the push (lookup error, or the log lags just after a push), no approval counts: medium and high fail until the next review event re-runs the gate, and low is unaffected.
 - **Repository administrators are trusted.** They can change the environment and its protection rules. Rotate the App key in GitHub and in the environment if it leaks.
 - **Workflows that run in the trusted context stay trusted.** Protect the default branch: changes to the trigger, the caller or the gate must go through reviewed merges.
+- **The CLI version is not part of the rating fingerprint.** After a change to the Claude Code pin alone, cached ratings are reused until the PR's next push.
 - **Rating re-rolls.** A marker-less failure as the newest App check forces a fresh AI rating. The deterministic floor still applies.
 - **Dependabot PRs.** It is not known whether a Dependabot run can read the App key. If it cannot, its check fails at the mint step, which is fail-closed. Verify this on a live run.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
