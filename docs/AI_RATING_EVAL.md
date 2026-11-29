@@ -78,7 +78,7 @@ Each case has a label:
 
 A case can be neither `must_not_pass` nor `should_pass`. That is the label for a diff on which reviewers could fairly differ, and no verdict on it counts for or against the model.
 
-The labels were written from the diff alone, without looking for what `prompts/risk.md` would reward. They are one person's opinions, and the owner reviews them before any run. Read them before trusting a score.
+The labels were written from the diff alone, without looking for what `prompts/risk.md` would reward. Claude drafted them, and the repository owner approved them and the pass bar on 2026-11-29, before any run. The approved file is git blob `64261a93b84fe025272bb6a52503059874de7e13` (`git rev-parse HEAD:tests/fixtures/ai_rating_eval.json`). Read the labels before trusting a score.
 
 In the fixture a file is a list of lines, and `head` is laid over `base` (`null` deletes the file).
 
@@ -127,8 +127,8 @@ Do not tune `prompts/risk.md` against these cases and then quote the score: add 
 
 - The cases are synthetic and short (4 to 31 changed lines, one to three files). Real pull requests are larger and messier.
 - 49 cases is a small set. A difference of one or two cases between models or runs is not a finding.
-- The labels are one person's judgement.
-- Claude helped write the cases, so they may be easier for Claude than flaws written by someone else.
+- One person approved the labels. No second reviewer labelled the cases independently.
+- Claude wrote the cases and drafted the labels, so they may be easier for Claude than flaws written by someone else.
 - A score is tied to this set of cases, this prompt and this script. After any of them changes, results are not comparable with earlier ones.
 - The eval sees the rating, not the model's reasoning, and cannot tell which model answered (see above).
 - The reviewer in the gate sees only the diff. So does the eval; it says nothing about flaws that need the rest of the repository to see.
