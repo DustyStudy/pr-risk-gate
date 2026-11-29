@@ -121,3 +121,5 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 ```
 python -m unittest discover -s tests -v
 ```
+
+How good the AI rating is, is a separate question: [docs/AI_RATING_EVAL.md](docs/AI_RATING_EVAL.md) describes a hand-run eval on synthetic pull requests. It has not been run yet.
