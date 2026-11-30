@@ -4,6 +4,8 @@
 # No catch-all `*` rule. With "Require review from Code Owners" on, every PR touching an owned file needs a
 # code owner's approval, so a `*` owner would make low-risk PRs need a human and break the 0/1/2 tiers.
 # The gate counts approvals for unowned paths; list only the paths that need security sign-off.
+# Each owner must be a team of at least two people with write access: an author cannot approve their own PR,
+# and a security-owned change by a sole owner has merged with no review (README "Known limits").
 
 # Security-owned paths: the security team must approve these (enforce with "Require review from Code Owners")
 /.github/               @OWNER/security
