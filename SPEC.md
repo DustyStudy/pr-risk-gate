@@ -1,6 +1,6 @@
 # pr-risk-gate: build spec (the contract every file must match)
 
-Goal: rate each PR's merge risk, then require a number of human approvals that depends on that risk. Low-risk PRs need 0 human approvals, medium 1, high 2. Every tier also requires the AI review verdict to be PASS (one Claude call returns both risk and verdict). The ruleset's native required-approvals count is 0, so the gate enforces the counts. The gate posts a required status check named `pr-risk-gate` through a dedicated GitHub App, so no PR, workflow or personal token can post it.
+Goal: rate each PR's merge risk, then require a number of extra human approvals that depends on that risk. Low-risk PRs need 0, medium 1, high 2. Every tier also requires the AI review verdict to be PASS (one Claude call returns both risk and verdict). The gate only adds requirements. On security-owned paths the required human approval is GitHub's own "Require review from Code Owners", with owners who are not the PR's only author; the gate is not a substitute for it. The ruleset's native required-approvals count is 0, so the gate's counts are the only count on unowned paths (README: whether GitHub enforces the code-owner rule at a count of 0 is unverified). The gate posts a required status check named `pr-risk-gate` through a dedicated GitHub App, so no PR, workflow or personal token can post it.
 
 Test status: see README.md ("Test status"). This file is kept in step with the code. Where it and the code disagree, fix the one that is wrong and say so.
 
@@ -142,5 +142,5 @@ Per-repo policy overrides. Re-rating on PR body or base edits (a base change to 
 
 1. Create the GitHub App in the org or account that owns the target repos. Permissions: Checks read & write, Pull requests read, Contents read, Metadata read (the collaborator permission lookup needs it). No webhook. Install it on the target repos only.
 2. In each target repo, create environment `pr-risk-gate` with deployment branches limited to the default branch. Store the App private key as environment secret `PR_RISK_APP_KEY` and the Anthropic key as environment secret `ANTHROPIC_API_KEY`. Store the App ID as repository variable `PR_RISK_APP_ID`. Delete any repository secrets with these names. Needs a paid GitHub plan for private repos.
-3. Ruleset: require the status check `pr-risk-gate` with its source pinned to the App. Required approving reviews 0; code owners only on security paths; "Require approval of the most recent reviewable push" off (README Setup step 6).
+3. Ruleset: require the status check `pr-risk-gate` with its source pinned to the App. Require review from Code Owners, with CODEOWNERS on security paths only and at least two owners per path. Required approving reviews 0, or 1 if the code-owner rule turns out not to be enforced at 0; "Require approval of the most recent reviewable push" off (README Setup steps 5 and 6).
 4. Put `pr-trigger.yml` and `caller.yml` on the default branch.

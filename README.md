@@ -1,8 +1,8 @@
 # pr-risk-gate
 
-A merge gate that rates each pull request's risk and sets how many human approvals it needs.
+A merge gate that rates each pull request's risk and decides how much extra human review it needs. It can only add review requirements, never remove one.
 
-| Risk tier | Human approvals | Typical change or additional requirement |
+| Risk tier | Approvals the gate requires | Typical change or additional requirement |
 |---|---:|---|
 | Low | 0 | Small changes such as a typo or lint fix |
 | Medium | 1 | Most changes |
@@ -10,7 +10,9 @@ A merge gate that rates each pull request's risk and sets how many human approva
 
 Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
 
-Because low-risk changes need no human, the ruleset's native "required approving reviews" must be **0**. The gate enforces the counts, not GitHub.
+**The gate is not the approval on security-owned changes. GitHub's own rule is.** Keep "Require review from Code Owners" on, and in CODEOWNERS give every security-owned path owners who are not the PR's only author: a team of at least two people with write access. GitHub enforces that approval, and a human gives it, whatever the AI verdict and the rules say. The verdict and the rules decide how much more review to ask for. They are never the approval itself.
+
+The ruleset's native "required approving reviews" stays at **0**, so a low-risk PR on unowned paths can still merge without a human; the gate adds the count for medium and high. That is safe only if GitHub enforces the code-owner rule while the count is 0, and this is **not verified**: on the test repo a security-owned change merged with no review ([PR #47](https://github.com/DustyStudy/factory-test-target/pull/47)), with a count of 0 and an author who was the only code owner. Test T1 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md) separates the two causes. If it shows the rule is not enforced at 0, set the native count to **1** and accept that a low-risk PR then needs a human too.
 
 The rating comes from two sources, and the higher one wins:
 
@@ -37,6 +39,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 ## Security model
 
 - **The App is the trusted source.** The branch ruleset pins the required check to the App, and the cache accepts check runs only from that App ID.
+- **GitHub enforces the security approval, not the gate.** On security-owned paths the control is GitHub's "Require review from Code Owners". The gate's count comes on top and is not a code-owner check: it counts any person with write access.
 - **The keys are only in the environment.** Repository secrets with the same names must not exist, or a branch workflow could read them. Setup below.
 - **PR code never runs in a trusted job.** The trigger job has no checkout, and the gate checks out the PR only to read git objects.
 - **The AI can only raise risk.** Final risk is the higher of the rule result and the AI result. An AI error, timeout, oversized diff, or a reply that does not match the rating schema counts as high.
@@ -51,8 +54,9 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 ## Known limits
 
 - **Partly tested.** The main path runs live on the test repo (see Test status). Review-triggered runs are confirmed for a bot's comment review only, not for an approval. Not yet confirmed: everything listed as not tested there.
+- **A security-owned change has merged with zero reviews.** [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47) changed `docs/security/` and merged with no review under the solo test ruleset (0 required approvals, Require review from Code Owners). Its author was the only code owner and the only collaborator, and the gate rated it low. Whether the single owner or the zero count let it through is not known (test T1 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md)). Until that test has run with a second maintainer, do not rely on this setup to hold a security-owned change for a human. A solo maintainer cannot meet the code-owner requirement at all.
 - **A PR can edit its own review trigger.** `pull_request_review` runs the PR's copy of the trigger file, and there is no `pull_request_review_target`. A PR that removes that trigger keeps its earlier check result until its next push. CODEOWNERS on `.github/workflows/` and "Require review from Code Owners" on the ruleset make that edit visible and are meant to require security approval before merge. With one maintainer who is both the PR author and the only code owner, GitHub did not enforce that in a live test (see Test status).
-- **A failed mint leaves the earlier result standing.** If the App token cannot be minted (App outage, rotated key, wrong App ID), no failing check can be posted, and an older success on the SHA stays. Confirmed live with a wrong App ID (see Test status). A commit pushed during the failure gets no check, so a ruleset that requires the check blocks it. Watch for `pr-risk-gate` runs that fail at the mint step.
+- **A failed mint leaves the earlier result standing.** If the App token cannot be minted (App outage, rotated key, wrong App ID), no failing check can be posted, and an older success on the SHA stays. The gate cannot invalidate it: only the App can write the App-pinned check. Confirmed live with a wrong App ID (see Test status). A commit pushed during the failure gets no check, so a ruleset that requires the check blocks it. What limits the damage is GitHub's own code-owner approval: a stale gate success cannot by itself merge a change on a security-owned path (not yet confirmed live: test T5 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md)). On unowned paths nothing else holds the PR, so watch for `pr-risk-gate` runs that fail at the mint step. Two fallbacks were considered and rejected: converting the PR to a draft with the job's token (reported to need `contents: write`, not confirmed), and closing the PR (Dependabot reads a closed PR as "ignore this version").
 - **The pusher comes from the repository activity log.** The gate excludes whoever moved the PR branch to the head commit (`repos/R/activity`), since commit author and committer are set by the pusher. If no activity entry names the push (lookup error, or the log lags just after a push), no approval counts: medium and high fail until the next review event re-runs the gate, and low is unaffected.
 - **Repository administrators are trusted.** They can change the environment and its protection rules. Rotate the App key in GitHub and in the environment if it leaks.
 - **Workflows that run in the trusted context stay trusted.** Protect the default branch: changes to the trigger, the caller or the gate must go through reviewed merges.
@@ -61,6 +65,14 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Dependabot PRs.** It is not known whether a Dependabot run can read the App key. If it cannot, its check fails at the mint step, which is fail-closed. Verify this on a live run.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
+
+## Changes (unreleased)
+
+On `main` after v1.2.0. Documentation only: the gate code, the workflows, their permissions and both example workflows are unchanged, so there is nothing to upgrade.
+
+- **GitHub-enforced code-owner approval is required on security-owned changes.** The AI verdict and the rules only add review; they are not the approval. Setup steps 5 and 6 ask for at least two owners per security-owned path and say when to raise the native count to 1.
+- **Known limits name two gaps plainly**: a security-owned change that merged with zero reviews (PR #47), and the stale success after a failed mint, with the fallbacks that were rejected.
+- **A test plan for a second maintainer**: [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md).
 
 ## Changes in v1.2.0
 
@@ -107,18 +119,19 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 | Release candidate, medium tier with AI PASS and 0 approvals | Fail as designed: [PR #41](https://github.com/DustyStudy/factory-test-target/pull/41), 0 of 1 approvals. The first run found the failure step posting a generic error over the verdict (a listing race). Fixed with `--verdict-posted`; the re-run at the fix kept the verdict newest |
 | Medium tier with AI PASS and 0 approvals (solo mode, since replaced) | Pass: [PR #38](https://github.com/DustyStudy/factory-test-target/pull/38). Current policy needs 1 human approval for medium, so this result no longer applies |
 
-**Not tested live:**
-- A PR approved by a second person: medium passing with 1 approval, and high passing with 2. Needs a second collaborator.
+**Not tested live.** [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md) has the steps for the items marked T1 to T5:
+- A PR approved by a second person: medium passing with 1 approval, and high passing with 2. Needs a second collaborator (T4; high needs a third account).
 - A PR into a non-default base (should fail), and a fork PR (should fail).
 - A cancelled or failed run leaving a failing check rather than an earlier success.
 - The shared-commit refusal (two open PRs with the same head commit).
 - A GitHub App outage or a rotated App key (only a wrong App ID was run).
-- Whether Require review from Code Owners blocks a PR whose author is not a code owner, and whether that owner's approval unblocks it. Needs a second collaborator.
-- A revoked approval. Needs a second GitHub account.
+- Whether Require review from Code Owners blocks a PR whose author is not a code owner, and whether that owner's approval unblocks it, with a native count of 0 and of 1. Needs a second collaborator (T1).
+- A revoked approval, and a new approval after it. Needs a second GitHub account (T2, T3).
+- Whether the code-owner rule still blocks a security-owned PR while the gate's success is stale after a failed mint (T5).
 - A PR that drops its review trigger, and a retarget that re-runs the gate.
 - Rotating the App key.
 - A low-risk PR on unowned paths merging under the exact ruleset from Setup step 6. [PR #46](https://github.com/DustyStudy/factory-test-target/pull/46) was CLEAN under the test ruleset above but was not merged, and the test ruleset was not a full copy of step 6.
-- The pusher lookup with the App's token (`repos/R/activity`, Metadata read), and an approval by the person who pushed the head commit not counting.
+- The pusher lookup with the App's token (`repos/R/activity`, Metadata read), and an approval by the person who pushed the head commit not counting (T3).
 
 ## Setup
 
@@ -129,12 +142,12 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 4. **Copy the workflows** to the target repo's default branch:
    - `examples/pr-trigger.yml` as `.github/workflows/pr-trigger.yml`.
    - `examples/caller.yml` as `.github/workflows/pr-risk-gate.yml`. Replace the placeholder SHA with the full commit SHA of the gate release you have reviewed.
-5. **Add CODEOWNERS.** Copy `CODEOWNERS.example` to `.github/CODEOWNERS` and fill in the owners. List only security-owned paths. A catch-all `*` owner makes every PR need a code owner's approval, so low-risk PRs could no longer merge without a human.
+5. **Add CODEOWNERS.** Copy `CODEOWNERS.example` to `.github/CODEOWNERS` and fill in the owners. List only security-owned paths, and give each a team of at least two people with write access, so that every author has a code owner other than themselves. A solo maintainer cannot meet this: with one person there is no GitHub-enforced human approval on security-owned changes, and the gate is not a substitute for it. Say so wherever you describe the repo's controls. A catch-all `*` owner makes every PR need a code owner's approval, so low-risk PRs could no longer merge without a human.
 6. **Add a branch ruleset** on the default branch:
    - Require status check `pr-risk-gate`, with its source pinned to the App.
    - Require your existing CI checks too. The gate does not replace tests.
-   - Require approving reviews: **0**. The gate sets the human count per tier (0, 1 or 2).
-   - Require review from Code Owners.
+   - Require approving reviews: **0**. The gate adds its count per tier (0, 1 or 2) on top. Whether GitHub enforces the next rule at a count of 0 is not verified (Known limits). If test T1 shows it does not, set this to **1**; a low-risk PR then needs one human too.
+   - Require review from Code Owners. This is the GitHub-enforced human approval on security-owned paths, and the gate does not replace it.
    - Dismiss stale approvals on new pushes.
    - Leave "Require approval of the most recent reviewable push" **off**. GitHub documents it as requiring someone other than the last pusher to approve, so it would give low-risk PRs a human requirement, and a ruleset cannot scope it by risk tier (rulesets target branches, and bypass lists name actors, not PRs). The gate enforces the same rule on the tiers that need humans: an approval counts only on the head commit and never from the person who pushed it.
    - Block bypass for everyone, including admins.
