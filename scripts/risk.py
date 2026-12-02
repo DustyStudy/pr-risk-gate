@@ -116,8 +116,8 @@ def unquote_git(s):
         return bytes([int(e, 8) if len(e) == 3 else ESCAPES[e]])  # unknown escape raises: fail closed
 
     # Octal escapes are UTF-8 bytes, so decode on bytes, then the same way git_diff decodes stdout.
-    raw = re.sub(rb"\\([0-7]{3}|.)", byte, s[1:-1].encode("utf-8"), flags=re.DOTALL)
-    return raw.decode("utf-8", "replace")
+    raw = re.sub(rb"\\([0-7]{3}|.)", byte, s[1:-1].encode("utf-8", "surrogateescape"), flags=re.DOTALL)
+    return raw.decode("utf-8", "surrogateescape")
 
 
 def parse_patch(out):
@@ -162,7 +162,8 @@ def git_diff(*args):
     r = subprocess.run(cmd, capture_output=True, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"git diff failed: {r.stderr.decode('utf-8', 'replace').strip()}")
-    return r.stdout.decode("utf-8", "replace")
+    # surrogateescape, not replace: paths differing only by invalid UTF-8 bytes must stay distinct.
+    return r.stdout.decode("utf-8", "surrogateescape")
 
 
 def main():
@@ -178,7 +179,7 @@ def main():
             policy = json.load(f)
         rng = f"{a.base}...{a.head}"
         changes = parse_name_status(git_diff("--raw", "-M", "-z", rng))
-        added, deleted = parse_patch(git_diff("-U0", rng))
+        added, deleted = parse_patch(git_diff("-U0", "-M", rng))
         result = classify(changes, added, policy, deleted)
     # Fail closed: any git, policy or parse error fails the gate with one stderr line and exit 1.
     # A policy file of the wrong shape can raise almost anything, so the catch stays broad.
