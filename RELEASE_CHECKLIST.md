@@ -1,6 +1,6 @@
 # Release checklist: v1.3.0
 
-Release branch: `release/v1.3.0`. Baseline: `main` at `5ba3c4f` (v1.2.0 plus the docs-only #23 and #24). The v1.2.0 checklist is in git at tag `v1.2.0`.
+Released as v1.3.0 at `0523965` (squash of PR 25, branch `release/v1.3.0`). Baseline: `main` at `5ba3c4f` (v1.2.0 plus the docs-only #23 and #24). The v1.2.0 checklist is in git at tag `v1.2.0`.
 
 ## Scope and assumptions
 
@@ -29,7 +29,7 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 | 11 | Live: the release candidate posts the expected verdict for low, medium and high on the fixture | PASS (live) | Fixture pinned to `6bd379c` by its PR 64 (pin change only), 2026-12-02. [PR 65](https://github.com/DustyStudy/factory-test-target/pull/65) one docs file: low, AI low and PASS, success at 0 of 0 (run 46912944774, 3 turns, $0.0050). [PR 66](https://github.com/DustyStudy/factory-test-target/pull/66) 11 docs files: rules medium, AI low and PASS, failure at 0 of 1 (run 46912972382, 3 turns, $0.0085). [PR 67](https://github.com/DustyStudy/factory-test-target/pull/67) test renamed and cut by one test: rules high "test file shrunk: tests/test_greeting.py", AI high and CHANGES, failure at 0 of 2 (run 46912974484, 3 turns, $0.0062). Each check was posted by the App; each run checked out the gate at `6bd379c`. The test PRs were closed unmerged. B1 and B3 cannot be triggered on a hosted run on purpose (non-UTF-8 file names, a hung CLI) and stay unit-tested |
 | 12 | Live, carried over: medium passes with 1 approval, high with 2; Require review from Code Owners holds a security-owned change (T1 to T5 in `docs/SECOND_MAINTAINER_TEST_PLAN.md`) | OPEN | Needs a second (and for high, third) GitHub account |
 | 13 | Live, carried over: non-default base, fork PR, shared head commit, cancelled or failed run, retarget, revoked approval, App outage or rotated key, Dependabot PR, submodule bump, policy-change re-rate, schema retry | OPEN | Unit-tested; needs live runs |
-| 14 | v1.3.0 tag and release | OPEN | Needs the owner's go to merge to `main` and publish |
+| 14 | v1.3.0 tag and release | PASS | Published 2026-12-02 with the owner's go. PR 25 was squash-merged as `0523965`; its tree is identical to `fb37bab` and its gate code to the live-tested `6bd379c`. CI and CodeQL green on `main` at `0523965` before tagging. The fixture is re-pinned to `0523965` by its PR 68 |
 
 ## Bugs and vulnerabilities
 
