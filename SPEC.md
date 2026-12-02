@@ -60,17 +60,17 @@ Rules:
 ### scripts/risk.py (deterministic)
 
 CLI: `python3 scripts/risk.py --policy POLICY.json --base BASE_SHA --head HEAD_SHA`
-- Runs `git -c core.quotePath=false diff --raw -z -M` and `git diff -U0`, both with `--no-ext-diff --no-textconv --text --ignore-submodules=none`, over `base...head`, in the current directory.
-- Quoted patch-header paths are decoded with `unquote_git` before matching.
+- Runs `git -c core.quotePath=false diff --raw -z -M` and `git diff -U0 -M`, both with `--no-ext-diff --no-textconv --text --ignore-submodules=none`, over `base...head`, in the current directory.
+- Quoted patch-header paths are decoded with `unquote_git` before matching. git output is decoded as UTF-8 with `surrogateescape`, so paths that differ only by invalid UTF-8 bytes stay distinct; `-M` on both calls keeps rename detection independent of the runner's `diff.renames` setting.
 - Prints one JSON line: `{"risk": "low|medium|high", "reasons": ["..."], "files": N, "lines": N}`. Exit 0 on success; exit 1 on any git or parse error; exit 2 on bad CLI arguments.
 - Pure functions: `match_glob`, `classify(changes, added_lines, policy, deleted=None)`, `parse_patch`, `parse_name_status`, `unquote_git`.
 
 ### scripts/ai_rate.sh (AI rating)
 
-Env in: `DIFF_FILE`, `RISK_MODEL` (default `claude-sonnet-5-5`), `RISK_EFFORT` (default `medium`), `RISK_BUDGET` (default `0.25`). The prompt is `prompts/risk.md`, resolved from the script's own directory.
+Env in: `DIFF_FILE`, `RISK_MODEL` (default `claude-sonnet-5-5`), `RISK_EFFORT` (default `medium`), `RISK_BUDGET` (default `0.25`), `RISK_TIMEOUT` (seconds, default `300`). The prompt is `prompts/risk.md`, resolved from the script's own directory.
 - Missing diff file -> high. Diff over 60000 bytes -> high, model not called. No `ANTHROPIC_API_KEY` -> high, "AI rating disabled (no key)".
 - The prompt is read into `$prompt` before the call. An unreadable, empty or whitespace-only prompt -> high, "AI rating unavailable: no prompt", model not called.
-- Calls: `env -u GH_TOKEN claude -p "$prompt" --bare --model "$RISK_MODEL" --effort "$RISK_EFFORT" --tools "" --max-turns 4 --max-budget-usd "$RISK_BUDGET" --output-format json --json-schema "$schema" < "$DIFF_FILE"`. Its exit status is captured; any nonzero -> high, even with output.
+- Calls: `timeout -k 10 "$RISK_TIMEOUT" env -u GH_TOKEN claude -p "$prompt" --bare --model "$RISK_MODEL" --effort "$RISK_EFFORT" --tools "" --max-turns 4 --max-budget-usd "$RISK_BUDGET" --output-format json --json-schema "$schema" < "$DIFF_FILE"`. Its exit status is captured; any nonzero -> high, even with output. A call stopped by the timeout (exit 124) -> high, "AI rating unavailable: CLI timed out after Ns", well before the job's 15-minute limit.
 - `$schema` is inline in the script, so `rater_digest` covers it: an object with exactly `risk` (`low`, `medium`, `high`), `verdict` (`PASS`, `CHANGES`) and `reason` (string), all required, `additionalProperties: false`. The CLI enforces it through an injected StructuredOutput tool call, so a clean reply takes 2 or 3 turns (both seen); `--max-turns 4` leaves at least one turn for a schema retry.
 - The rating is read only from `.structured_output`, and only when the CLI's output is exactly one JSON object whose `is_error` is exactly `false` and whose `subtype` is exactly `"success"`. Anything else -> high, "AI rating unavailable: no valid reply": a missing, `null`, array or string `structured_output`, `subtype` `error_max_structured_output_retries`, a missing `is_error`. `.result` is never parsed, even when it holds a valid rating.
 - jq then repeats the schema on `.structured_output` (the three keys and no other, the enums, `reason` a string) and rebuilds the object. A mismatch -> high, "AI rating unavailable: invalid rating".

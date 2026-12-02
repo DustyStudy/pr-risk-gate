@@ -63,16 +63,23 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **The CLI version is not part of the rating fingerprint.** After a change to the Claude Code pin alone, cached ratings are reused until the PR's next push.
 - **Rating re-rolls.** A marker-less failure as the newest App check forces a fresh AI rating. The deterministic floor still applies.
 - **Dependabot PRs.** It is not known whether a Dependabot run can read the App key. If it cannot, its check fails at the mint step, which is fail-closed. Verify this on a live run.
+- **An outsider can fail the check on a shared commit.** The trigger runs for fork PRs so that they get a failing check. Anyone can open a fork PR whose head is the same commit as an open same-repository PR; the gate then posts a failure on that commit, and the shared-commit rule keeps failing it while the fork PR is open. This blocks a merge but never allows one. Close the fork PR and re-run the gate.
+- **A re-run uses the gate version of the original run.** GitHub re-runs a workflow run at the commit it first ran on, so a writer who re-runs a gate run from before a pin upgrade gets the older gate's verdict on an unchanged head commit. Writers are trusted to start runs; a new push or review runs the current pin.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
 
-## Changes (unreleased)
+## Changes in v1.3.0 (release candidate)
 
-On `main` after v1.2.0. Documentation only: the gate code, the workflows, their permissions and both example workflows are unchanged, so there is nothing to upgrade.
+Bug fixes from a security review of the v1.2.0 gate code (2026-12-01), plus the documentation merged since v1.2.0. The workflows, their permissions, both example workflows and the Claude Code pin are unchanged.
 
+- **Paths that differ only by invalid UTF-8 bytes now count separately.** `risk.py` decoded git output with replacement characters, so eleven such files counted as one and a medium-size change could rate low. It now decodes with `surrogateescape`.
+- **A renamed and shrunk test rates high on every runner.** `risk.py` asked git for renames in its file list but not in its patch, so with `diff.renames=false` a test renamed within `tests/` and cut down missed its high floor. Both calls now pass `-M`.
+- **A hung Claude CLI fails closed.** `ai_rate.sh` waited for the CLI without a limit, so a hang ran into the job's 15-minute timeout. The call now runs under `timeout` (`RISK_TIMEOUT`, default 300 seconds, then SIGKILL after 10 more), and a timeout rates the PR high and `CHANGES`.
 - **GitHub-enforced code-owner approval is required on security-owned changes.** The AI verdict and the rules only add review; they are not the approval. Setup steps 5 and 6 ask for at least two owners per security-owned path and say when to raise the native count to 1.
-- **Known limits name two gaps plainly**: a security-owned change that merged with zero reviews (PR #47), and the stale success after a failed mint, with the fallbacks that were rejected.
+- **Known limits name the gaps plainly**: a security-owned change that merged with zero reviews (PR #47), the stale success after a failed mint, and an outsider's fork PR that can fail a check on a shared commit.
 - **A test plan for a second maintainer**: [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md).
+
+Upgrade: set the caller's pinned SHA to the release commit. `risk.py` and `ai_rate.sh` changed, so cached ratings are not reused: expect one fresh AI rating per open PR on its next gate run (a push, a review, or an edit of its title). No setup, permission or secret changes.
 
 ## Changes in v1.2.0
 
