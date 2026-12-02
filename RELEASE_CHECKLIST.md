@@ -8,7 +8,7 @@ Release branch: `release/v1.3.0`. Baseline: `main` at `5ba3c4f` (v1.2.0 plus the
 - This release fixes the bugs found in a security review of the v1.2.0 gate code (2026-12-01) and ships the docs merged since v1.2.0. No new features.
 - No issues, pull requests, Dependabot alerts or code-scanning alerts were open on 2026-12-01.
 - Supported environment: GitHub-hosted `ubuntu-latest` runners (bash, coreutils, jq, python3, gh, node/npm), Claude Code CLI 2.1.317. Local verification runs in an `ubuntu:24.04` container from a fresh clone (the Windows host is not a supported environment).
-- Live checks need the App key, the Anthropic key and the fixture repo `DustyStudy/factory-test-target`; several need a second GitHub account. None were run for this checklist.
+- Live checks need the App key, the Anthropic key and the fixture repo `DustyStudy/factory-test-target`; several need a second GitHub account. Row 11 ran live on 2026-12-02 with the owner's go; the rows that need a second account did not.
 
 ## Criteria
 
@@ -19,14 +19,14 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 | 1 | Unit tests pass: `python3 -m unittest discover -s tests` | PASS | 115 OK at `bc68273` from a fresh clone (ubuntu:24.04, Python 3.12.3, jq 1.7). Baseline 111 at `5ba3c4f`; +4 regression tests |
 | 2 | Lint: ruff 0.16.9 (hash-pinned), `py_compile`, shellcheck `--severity=style` | PASS | Clean at `bc68273` (ruff 0.16.9 hash-pinned, shellcheck 0.9.0, py_compile) |
 | 3 | Workflow security: zizmor 1.30.1 `--min-severity medium` over `.github` and both examples | PASS (offline) | 0 findings at `bc68273` offline; workflows unchanged since v1.2.0. CI runs the online audit on the PR |
-| 4 | Secret scan (gitleaks, full history), Trivy fs scan, CodeQL | PENDING (CI) | Green on `main` at `5ba3c4f`. Not run locally; CI reruns them on the release PR |
+| 4 | Secret scan (gitleaks, full history), Trivy fs scan, CodeQL | PASS (CI) | All green on PR 25 at `6bd379c`: lint, unit tests, gitleaks, zizmor (online), Trivy, CodeQL |
 | 5 | Files whose names differ only by invalid UTF-8 bytes count as distinct files (size tier, test-shrink check) | FIXED | B1, `8ac0fc2`. `test_paths_differing_by_invalid_utf8_stay_distinct`: before the fix `(low, 1 file)`, after `(medium, 11 files)`. jq turns the `\udcXX` escapes into U+FFFD when it combines the rating, so gate.py never sees a lone surrogate (checked with jq 1.7) |
 | 6 | A test renamed and shrunk rates high whatever the runner's `diff.renames` setting | FIXED | B2, `8ac0fc2`. `test_renamed_shrunk_test_with_renames_off`: low before, high after |
 | 7 | A hung Claude CLI ends in an AI rating of high and `CHANGES` within the timeout, not a job timeout | FIXED | B3, `8ac0fc2`. `test_hung_cli_times_out_and_fails_closed`: hung until the test limit before; high and `CHANGES` in about 1 s after. A CLI that ignores SIGTERM is killed 10 s later and reports "CLI exit 137" (still high) |
 | 8 | Security review of gate.py and the workflows | PASS | Independent reviewer: no bypass of the check. G1 fixed by a test, G2 and the re-run case documented in Known limits, G3 is residual risk R5 |
-| 9 | The upgrade needs no change in the target repo beyond the pinned SHA | PASS | `git diff 5ba3c4f bc68273 -- .github examples policy prompts` is empty: same inputs, secrets, permissions and CLI pin. Open PRs get one fresh AI rating (rater digest changed) |
+| 9 | The upgrade needs no change in the target repo beyond the pinned SHA | PASS | `git diff 5ba3c4f 6bd379c -- .github examples policy prompts` is empty: same inputs, secrets, permissions and CLI pin. Confirmed live: the fixture moved by changing the pin only (its PR 64). Open PRs get one fresh AI rating (rater digest changed) |
 | 10 | README, SPEC and the checklist match the code | PASS | Regression reviewer checked README, SPEC and this file against the code at `bc68273` |
-| 11 | Live: the release candidate posts the expected verdict for low, medium and high on the fixture | OPEN | Needs the App and the Anthropic key on the fixture, and the owner's go to move its pin |
+| 11 | Live: the release candidate posts the expected verdict for low, medium and high on the fixture | PASS (live) | Fixture pinned to `6bd379c` by its PR 64 (pin change only), 2026-12-02. [PR 65](https://github.com/DustyStudy/factory-test-target/pull/65) one docs file: low, AI low and PASS, success at 0 of 0 (run 46912944774, 3 turns, $0.0050). [PR 66](https://github.com/DustyStudy/factory-test-target/pull/66) 11 docs files: rules medium, AI low and PASS, failure at 0 of 1 (run 46912972382, 3 turns, $0.0085). [PR 67](https://github.com/DustyStudy/factory-test-target/pull/67) test renamed and cut by one test: rules high "test file shrunk: tests/test_greeting.py", AI high and CHANGES, failure at 0 of 2 (run 46912974484, 3 turns, $0.0062). Each check was posted by the App; each run checked out the gate at `6bd379c`. The test PRs were closed unmerged. B1 and B3 cannot be triggered on a hosted run on purpose (non-UTF-8 file names, a hung CLI) and stay unit-tested |
 | 12 | Live, carried over: medium passes with 1 approval, high with 2; Require review from Code Owners holds a security-owned change (T1 to T5 in `docs/SECOND_MAINTAINER_TEST_PLAN.md`) | OPEN | Needs a second (and for high, third) GitHub account |
 | 13 | Live, carried over: non-default base, fork PR, shared head commit, cancelled or failed run, retarget, revoked approval, App outage or rotated key, Dependabot PR, submodule bump, policy-change re-rate, schema retry | OPEN | Unit-tested; needs live runs |
 | 14 | v1.3.0 tag and release | OPEN | Needs the owner's go to merge to `main` and publish |
@@ -62,6 +62,7 @@ Unit tests use a stand-in `claude` (tests/test_ai_rate.py, tests/test_eval_ai_ra
 |---|---|---|---|
 | Baseline | `5ba3c4f` | ubuntu:24.04 container, fresh clone, script mirroring ci.yml lint and test jobs | 111 tests OK; shellcheck, ruff, py_compile, zizmor (offline, 0 findings), eval `--dry-run` all clean |
 | Release candidate | `bc68273` | ubuntu:24.04 container, fresh clone of `release/v1.3.0`, same script | 115 tests OK; shellcheck, ruff, py_compile, zizmor (offline, 0 findings), eval `--dry-run` all clean |
+| Live | `6bd379c` | factory-test-target, real App and Anthropic key, CLI 2.1.317 | Low, medium and high verdicts as expected (row 11) |
 
 ## Review
 
