@@ -16,16 +16,16 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 
 | # | Criterion (expected behaviour) | Status | Evidence or blocker |
 |---|---|---|---|
-| 1 | Unit tests pass: `python3 -m unittest discover -s tests` | PENDING | Baseline: 111 OK at `5ba3c4f` (ubuntu:24.04, Python 3.12.3, jq 1.7) |
-| 2 | Lint: ruff 0.16.9 (hash-pinned), `py_compile`, shellcheck `--severity=style` | PENDING | Baseline clean at `5ba3c4f` (shellcheck 0.9.0) |
-| 3 | Workflow security: zizmor 1.30.1 `--min-severity medium` over `.github` and both examples | PENDING | Baseline 0 findings offline at `5ba3c4f`; CI runs the online audit |
-| 4 | Secret scan (gitleaks, full history), Trivy fs scan, CodeQL | PENDING (CI) | Green on `main` at `5ba3c4f` |
-| 5 | Files whose names differ only by invalid UTF-8 bytes count as distinct files (size tier, test-shrink check) | PENDING | Bug B1 |
-| 6 | A test renamed and shrunk rates high whatever the runner's `diff.renames` setting | PENDING | Bug B2 |
-| 7 | A hung Claude CLI ends in an AI rating of high and `CHANGES` within the timeout, not a job timeout | PENDING | Bug B3 |
-| 8 | Security review of gate.py and the workflows | PENDING | Independent reviewer |
-| 9 | The upgrade needs no change in the target repo beyond the pinned SHA | PENDING | |
-| 10 | README, SPEC and the checklist match the code | PENDING | |
+| 1 | Unit tests pass: `python3 -m unittest discover -s tests` | PASS | 115 OK at `bc68273` from a fresh clone (ubuntu:24.04, Python 3.12.3, jq 1.7). Baseline 111 at `5ba3c4f`; +4 regression tests |
+| 2 | Lint: ruff 0.16.9 (hash-pinned), `py_compile`, shellcheck `--severity=style` | PASS | Clean at `bc68273` (ruff 0.16.9 hash-pinned, shellcheck 0.9.0, py_compile) |
+| 3 | Workflow security: zizmor 1.30.1 `--min-severity medium` over `.github` and both examples | PASS (offline) | 0 findings at `bc68273` offline; workflows unchanged since v1.2.0. CI runs the online audit on the PR |
+| 4 | Secret scan (gitleaks, full history), Trivy fs scan, CodeQL | PENDING (CI) | Green on `main` at `5ba3c4f`. Not run locally; CI reruns them on the release PR |
+| 5 | Files whose names differ only by invalid UTF-8 bytes count as distinct files (size tier, test-shrink check) | FIXED | B1, `8ac0fc2`. `test_paths_differing_by_invalid_utf8_stay_distinct`: before the fix `(low, 1 file)`, after `(medium, 11 files)`. jq turns the `\udcXX` escapes into U+FFFD when it combines the rating, so gate.py never sees a lone surrogate (checked with jq 1.7) |
+| 6 | A test renamed and shrunk rates high whatever the runner's `diff.renames` setting | FIXED | B2, `8ac0fc2`. `test_renamed_shrunk_test_with_renames_off`: low before, high after |
+| 7 | A hung Claude CLI ends in an AI rating of high and `CHANGES` within the timeout, not a job timeout | FIXED | B3, `8ac0fc2`. `test_hung_cli_times_out_and_fails_closed`: hung until the test limit before; high and `CHANGES` in about 1 s after. A CLI that ignores SIGTERM is killed 10 s later and reports "CLI exit 137" (still high) |
+| 8 | Security review of gate.py and the workflows | PASS | Independent reviewer: no bypass of the check. G1 fixed by a test, G2 and the re-run case documented in Known limits, G3 is residual risk R5 |
+| 9 | The upgrade needs no change in the target repo beyond the pinned SHA | PASS | `git diff 5ba3c4f bc68273 -- .github examples policy prompts` is empty: same inputs, secrets, permissions and CLI pin. Open PRs get one fresh AI rating (rater digest changed) |
+| 10 | README, SPEC and the checklist match the code | PASS | Regression reviewer checked README, SPEC and this file against the code at `bc68273` |
 | 11 | Live: the release candidate posts the expected verdict for low, medium and high on the fixture | OPEN | Needs the App and the Anthropic key on the fixture, and the owner's go to move its pin |
 | 12 | Live, carried over: medium passes with 1 approval, high with 2; Require review from Code Owners holds a security-owned change (T1 to T5 in `docs/SECOND_MAINTAINER_TEST_PLAN.md`) | OPEN | Needs a second (and for high, third) GitHub account |
 | 13 | Live, carried over: non-default base, fork PR, shared head commit, cancelled or failed run, retarget, revoked approval, App outage or rotated key, Dependabot PR, submodule bump, policy-change re-rate, schema retry | OPEN | Unit-tested; needs live runs |
@@ -35,9 +35,13 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 
 | ID | Finding | Source | Status |
 |---|---|---|---|
-| B1 | `risk.py` decoded paths with UTF-8 `replace`, so distinct invalid-UTF-8 names collapsed into one: eleven files could rate low as one file | Codex review | PENDING |
-| B2 | `risk.py` passed `-M` to the raw diff but not the patch diff; with `diff.renames=false` a renamed, shrunk test missed its high floor | Codex review | PENDING |
-| B3 | `ai_rate.sh` had no CLI timeout; a hang ran into the 15-minute job timeout instead of the fail-closed fallback (SPEC rule 3) | Codex review | PENDING |
+| B1 | `risk.py` decoded paths with UTF-8 `replace`, so distinct invalid-UTF-8 names collapsed into one: eleven files could rate low as one file | Codex review | FIXED in `8ac0fc2` |
+| B2 | `risk.py` passed `-M` to the raw diff but not the patch diff; with `diff.renames=false` a renamed, shrunk test missed its high floor | Codex review | FIXED in `8ac0fc2` |
+| B3 | `ai_rate.sh` had no CLI timeout; a hang ran into the 15-minute job timeout instead of the fail-closed fallback (SPEC rule 3) | Codex review | FIXED in `8ac0fc2` |
+| G1 | The workflow failure step hard-codes the check name instead of reading `policy.check_name`; a renamed check would leave an old success standing | Gate reviewer | Latent (names match). FIXED by a test that pins the two together (`test_workflow_failure_step_uses_the_policy_check_name`, fails when they differ) |
+| G2 | An outsider's fork PR whose head is the same commit as an open same-repository PR makes the gate post a failure on that commit | Gate reviewer | Blocks merges, never allows one. Documented in README Known limits |
+| G3 | The job holding both keys runs harden-runner with `egress-policy: audit`, so a compromised npm package could send the Anthropic key out | Gate reviewer | Residual risk R5 |
+| G4 | A re-run of a gate run from before a pin upgrade uses the older gate | Gate reviewer | Needs write access. Documented in README Known limits |
 | N1 | Envelope JSON with `NaN` accepted by jq | Codex review | Not a bug: the envelope is written by the CLI, not by the model or the PR |
 
 ## Residual risks for review
@@ -45,6 +49,7 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 - **R1. Low tier trusts the model.** A diff the rules rate low merges with 0 humans if the model says low and PASS. Prompt injection can push the model there. Documented product design. Unchanged.
 - **R2. The eval and the gate ran different CLI versions** (2.1.330 against the pinned 2.1.317). Unchanged.
 - **R3. An AI reason can quote a secret that is in the diff.** The reason is free text and is shown in the check run. The secret is already in the PR's diff, which has the same readers, and the rules report secrets by file and line only. Removing free-text reasons or changing the prompt would void the eval evidence; left for the owner to decide.
+- **R5. Egress is audited, not blocked, in the gate job.** Switching harden-runner to `egress-policy: block` needs an allow-list (GitHub, the npm registry, the Claude Code binary host, the Anthropic API) that can only be proven on a live run; a wrong list breaks every gate run. Recommended as a follow-up with a live check.
 - **R4. Code-owner approval is not proven to hold a security-owned change** (README "Known limits", PR #47). Needs a second maintainer.
 
 ## Checks that used mocks
@@ -56,3 +61,10 @@ Unit tests use a stand-in `claude` (tests/test_ai_rate.py, tests/test_eval_ai_ra
 | When | Commit | Where | Result |
 |---|---|---|---|
 | Baseline | `5ba3c4f` | ubuntu:24.04 container, fresh clone, script mirroring ci.yml lint and test jobs | 111 tests OK; shellcheck, ruff, py_compile, zizmor (offline, 0 findings), eval `--dry-run` all clean |
+| Release candidate | `bc68273` | ubuntu:24.04 container, fresh clone of `release/v1.3.0`, same script | 115 tests OK; shellcheck, ruff, py_compile, zizmor (offline, 0 findings), eval `--dry-run` all clean |
+
+## Review
+
+- Codex (gpt-6.2-astra, read-only) reviewed `risk.py`, `ai_rate.sh`, the policy and the prompt at `5ba3c4f`. Accepted: B1, B2, B3. Rejected: N1 (no attacker path). Its finding that an AI reason can quote a secret is kept as R3, not fixed.
+- An independent reviewer read `gate.py` and the workflows at `5ba3c4f`: no way to get a success that should not be posted. Findings G1 to G4.
+- A second independent reviewer read the integrated diff `5ba3c4f..bc68273`: no regressions. It restored the old scripts and confirmed that all three new tests fail on them.
