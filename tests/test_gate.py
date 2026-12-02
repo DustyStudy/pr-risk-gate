@@ -503,5 +503,18 @@ class CliTests(unittest.TestCase):
             gate.main(argv[:-2])  # --app-id is required
 
 
+class CheckNameTests(unittest.TestCase):
+    def test_workflow_failure_step_uses_the_policy_check_name(self):
+        # The workflow's failure step hard-codes the name; a renamed check would leave an old success standing.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, "policy", "policy.json"), encoding="utf-8") as f:
+            name = json.load(f)["check_name"]
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        self.assertEqual(name, gate.DEFAULT_CHECK_NAME)
+        self.assertIn(f"check-runs?check_name={name}&", workflow)
+        self.assertIn(f"-f name={name} ", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -425,6 +425,26 @@ class CliTest(unittest.TestCase):
         self.assertEqual((r["risk"], r["lines"]), ("high", 5))
         self.assertEqual(r["reasons"], ["test file shrunk: tests/test_app.py"])
 
+    def test_renamed_shrunk_test_with_renames_off(self):
+        self.write("tests/test_big.py", "".join(f"{i}\n" for i in range(20)))
+        base = self.commit()
+        self.git("config", "diff.renames", "false")
+        os.remove(os.path.join(self.repo, "tests", "test_big.py"))
+        self.write("tests/test_big2.py", "".join(f"{i}\n" for i in range(19)))
+        r = json.loads(self.run_cli(base, self.commit()).stdout)
+        self.assertEqual(r["risk"], "high")
+        self.assertIn("test file shrunk: tests/test_big2.py", r["reasons"])
+
+    @unittest.skipUnless(os.name == "posix", "filenames with invalid UTF-8 bytes need a POSIX filesystem")
+    def test_paths_differing_by_invalid_utf8_stay_distinct(self):
+        for b in range(0xF5, 0x100):  # 11 bytes that are never valid in UTF-8
+            with open(os.path.join(os.fsencode(self.repo), b"a" + bytes([b]) + b".md"), "wb") as f:
+                f.write(b"x\n")
+        p = self.run_cli(self.base, self.commit())
+        self.assertEqual(p.returncode, 0, p.stderr)
+        r = json.loads(p.stdout)
+        self.assertEqual((r["risk"], r["files"], r["lines"]), ("medium", 11, 11))
+
     def test_empty_diff_is_low(self):
         p = self.run_cli(self.base, self.base)
         self.assertEqual(p.returncode, 0, p.stderr)

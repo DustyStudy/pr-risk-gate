@@ -7,6 +7,8 @@ here="$(dirname "$0")"
 model="${RISK_MODEL:-claude-sonnet-5-5}"
 effort="${RISK_EFFORT:-medium}"
 budget="${RISK_BUDGET:-0.25}"
+# Seconds for the CLI call; well inside the workflow job's 15-minute limit, so a hung CLI still fails closed here.
+limit="${RISK_TIMEOUT:-300}"
 
 # Callers pass fixed text only, never model output, so printf is safe here.
 fallback() {
@@ -35,12 +37,14 @@ schema='{"type":"object","properties":{"risk":{"type":"string","enum":["low","me
 # or environment. Its only tool is the CLI's StructuredOutput, which carries the schema-checked reply.
 # --max-turns 4: a schema-checked reply took 3 turns in the probe, which leaves one for a schema retry.
 rc=0
-env -u GH_TOKEN claude -p "$prompt" --bare \
+# -k 10: SIGKILL if the CLI ignores SIGTERM. timeout signals the whole process group, so children die too.
+timeout -k 10 "$limit" env -u GH_TOKEN claude -p "$prompt" --bare \
   --model "$model" --effort "$effort" --tools "" \
   --max-turns 4 --max-budget-usd "$budget" \
   --output-format json --json-schema "$schema" < "$diff_file" > "$work/out.json" || rc=$?
 jq -c '{is_error, subtype, num_turns, total_cost_usd}' "$work/out.json" >&2 2>/dev/null || true
-# A nonzero exit is never trusted, even if it left output behind.
+# A nonzero exit is never trusted, even if it left output behind. 124: timeout stopped the CLI.
+[ "$rc" -ne 124 ] || fallback "AI rating unavailable: CLI timed out after ${limit}s"
 [ "$rc" -eq 0 ] || fallback "AI rating unavailable: CLI exit $rc"
 
 # The rating is read only from .structured_output of exactly one clean success envelope.

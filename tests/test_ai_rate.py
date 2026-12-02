@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -56,7 +57,7 @@ class AiRateTests(unittest.TestCase):
         with open(self.diff, "w", encoding="utf-8") as f:
             f.write("diff --git a/x b/x\n+hello\n")
 
-    def rate(self, out="", rc=0, key="test-key", diff=None, script=SCRIPT):
+    def rate(self, out="", rc=0, key="test-key", diff=None, script=SCRIPT, extra=None):
         env = {
             "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""),
             "HOME": self.dir.name,
@@ -66,7 +67,9 @@ class AiRateTests(unittest.TestCase):
         }
         if key is not None:
             env["ANTHROPIC_API_KEY"] = key
-        r = subprocess.run([BASH, script], env=env, capture_output=True, text=True, check=False)
+        env.update(extra or {})
+        # A test-side limit, so a hung script fails the test instead of hanging the suite.
+        r = subprocess.run([BASH, script], env=env, capture_output=True, text=True, check=False, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)  # always exits 0
         lines = r.stdout.splitlines()
         self.assertEqual(len(lines), 1, r.stdout)  # exactly one JSON line
@@ -162,12 +165,20 @@ class AiRateTests(unittest.TestCase):
     def test_nonzero_exit_is_never_trusted(self):
         self.assertFallback(self.rate(envelope(OK, result=json.dumps(OK)), rc=3), "CLI exit 3")
 
+    def test_hung_cli_times_out_and_fails_closed(self):
+        # A CLI that never answers: the script must stop it at RISK_TIMEOUT, not wait for the job limit.
+        with open(os.path.join(self.bin, "claude"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("#!/usr/bin/env bash\nsleep 120\n")
+        start = time.monotonic()
+        self.assertFallback(self.rate(extra={"RISK_TIMEOUT": "1"}), "CLI timed out after 1s")
+        self.assertLess(time.monotonic() - start, 15)
+
     @unittest.skipIf(os.name == "nt", "builds a PATH of symlinks, which Windows does not allow without a privilege")
     def test_missing_cli_fails_closed(self):
         # A real claude may be installed on the machine: use a PATH with only the tools the script needs.
         tools = os.path.join(self.dir.name, "tools")
         os.mkdir(tools)
-        for name in ("jq", "cat", "wc", "mktemp", "rm", "dirname", "env"):
+        for name in ("jq", "cat", "wc", "mktemp", "rm", "dirname", "env", "timeout"):
             os.symlink(shutil.which(name, path="/usr/bin:/bin") or shutil.which(name), os.path.join(tools, name))
         env = {"PATH": tools, "ANTHROPIC_API_KEY": "k", "DIFF_FILE": self.diff, "HOME": self.dir.name}
         r = subprocess.run([BASH, SCRIPT], env=env, capture_output=True, text=True, check=False)
