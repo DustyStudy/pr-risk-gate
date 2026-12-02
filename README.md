@@ -68,7 +68,9 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
 
-## Changes in v1.3.0 (release candidate)
+## Changes in v1.3.0
+
+The gate code in v1.3.0 (`0523965`) is the same as at `6bd379c`, where the live tests below ran.
 
 Bug fixes from a security review of the v1.2.0 gate code (2026-12-01), plus the documentation merged since v1.2.0. The workflows, their permissions, both example workflows and the Claude Code pin are unchanged.
 
