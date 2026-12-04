@@ -1,3 +1,15 @@
+# Release checklist: v1.3.2 (patch)
+
+Patch release for residual risk R3, from `main` at `179e838` (squash of PR 29). Only `gate.py` (display and cache marker) and its test change; the rater files and the policy are unchanged, so `policy_id` and cached ratings are unchanged. Released with the owner's go on 2026-12-04.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | PASS | 117 tests OK; CI (lint, tests, gitleaks, zizmor, Trivy, CodeQL) green on PR 29 |
+| 2 | AI reason redacted in the summary and the marker | PASS (unit) | `PayloadTests.test_ai_reason_is_redacted_in_summary_and_marker`; no live run with a secret in a reason |
+| 3 | v1.3.2 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of the release PR; fixture caller moves from v1.3.1 to it |
+
+R3 below is now FIXED in v1.3.2.
+
 # Release checklist: v1.3.1 (patch)
 
 Patch release for residual risk R5, from `main` at `0663609` (squash of PR 27, branch `fix/r5-egress-block`). Gate code identical to the live-tested `207949c` (`git diff 207949c 0663609` touches Markdown only). Released with the owner's go on 2026-12-04.
@@ -61,7 +73,7 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 
 - **R1. Low tier trusts the model.** A diff the rules rate low merges with 0 humans if the model says low and PASS. Prompt injection can push the model there. Documented product design. Unchanged.
 - **R2. The eval and the gate ran different CLI versions** (2.1.330 against the pinned 2.1.317). Unchanged.
-- **R3. An AI reason can quote a secret that is in the diff.** FIXED on branch `fix/r3-redact-ai-reason`: `gate.py` redacts the displayed AI reason and the cache marker with the policy's `secret_patterns` plus a fallback for long opaque tokens (32+ characters). The prompt and the rating are unchanged, so the eval evidence stands. Limit: a short or unusual secret can still slip through.
+- **R3. An AI reason can quote a secret that is in the diff.** FIXED in v1.3.2 (PR 29): `gate.py` redacts the displayed AI reason and the cache marker with the policy's `secret_patterns` plus a fallback for long opaque tokens (32+ characters). The prompt and the rating are unchanged, so the eval evidence stands. Limit: a short or unusual secret can still slip through.
 - **R5. Egress is audited, not blocked, in the gate job.** FIXED and proven live: the gate job runs `egress-policy: block` with `allowed-endpoints` `api.anthropic.com:443 api.github.com:443 github.com:443 registry.npmjs.org:443`, the endpoints harden-runner logged on live run 46912944774 (which installed Claude Code and called the model). That run's only other call, Claude Code telemetry to `http-intake.logs.us5.datadoghq.com`, is turned off with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the AI step; the prompt, model, flags and `ai_rate.sh` are unchanged. `test_gate_job_blocks_egress_to_the_allow_list` pins the list. Live proof 2026-12-04: fixture PR 70 with the caller pinned to 207949c; gate run https://github.com/DustyStudy/factory-test-target/actions/runs/47357990047 passed, and harden-runner logged calls only to the four endpoints (claude to api.anthropic.com, no telemetry call) and blocked none. The `ci.yml` jobs hold no secrets and stay on `egress-policy: audit`.
 - **R4. Code-owner approval is not proven to hold a security-owned change** (README "Known limits", PR #47). Needs a second maintainer.
 
