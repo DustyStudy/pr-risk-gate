@@ -114,7 +114,21 @@ def policy_id(policy, rater=None):
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
+# shortcut: also hides long hex SHAs and misses short secrets; upgrade only if a real leak gets past it.
+LONG_TOKEN = re.compile(r"[A-Za-z0-9_+/=-]{32,}")
+
+
+def redact(text, policy):
+    """text with every policy secret pattern and every long opaque token replaced by [redacted]."""
+    for p in policy.get("secret_patterns") or []:
+        text = re.sub(p["regex"], "[redacted]", text)
+    return LONG_TOKEN.sub("[redacted]", text)
+
+
 def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, required, notes=()):
+    # The AI reason is free text and can quote a secret from the diff (R3): redact it for the summary and the marker.
+    if rating["ai"].get("reason"):
+        rating = {**rating, "ai": {**rating["ai"], "reason": redact(rating["ai"]["reason"], policy)}}
     reasons = list(rating["deterministic"].get("reasons") or [])
     if rating["ai"].get("reason"):
         reasons.append("AI: " + rating["ai"]["reason"])

@@ -201,6 +201,21 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(gate.parse_marker(p["output"]["text"]), {**r, "pr": 7, "policy": gate.policy_id(POLICY)})
         self.assertEqual(gate.build_check_payload(POLICY, 7, HEAD, r, {"b", "c"}, True, "high", 2)["conclusion"], "success")
 
+    def test_ai_reason_is_redacted_in_summary_and_marker(self):
+        with open(os.path.join(gate.HERE, "..", "policy", "policy.json")) as fh:
+            policy = {**POLICY, "secret_patterns": json.load(fh)["secret_patterns"]}
+        key, token, opaque = "AKIA" + "ABCDEFGHIJ234567", 'token = "' + "s3cr3tvalue" * 2 + '"', "Zx9" * 13 + "q"
+        r = rating("high")
+        r["ai"]["reason"] = f"quotes {key} and {token} and {opaque} here"
+        p = gate.build_check_payload(policy, 7, HEAD, r, set(), False, "high", 2)
+        for part in (key, "s3cr3tvalue", opaque):
+            self.assertNotIn(part, p["output"]["summary"])
+            self.assertNotIn(part, p["output"]["text"])
+        self.assertIn("AI: quotes [redacted] and [redacted] and [redacted] here", p["output"]["summary"])
+        self.assertEqual(gate.parse_marker(p["output"]["text"])["ai"]["reason"], "quotes [redacted] and [redacted] and [redacted] here")
+        self.assertIn(key, r["ai"]["reason"])  # the caller's rating is not changed
+        self.assertEqual(gate.redact("touches a.py, b.py; low risk", policy), "touches a.py, b.py; low risk")
+
     def test_parse_marker_rejects_bad_input(self):
         for text in (None, "", "no marker", "<!-- pr-risk-gate-rating: {oops -->",
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"bogus","verdict":"PASS"}} -->',
