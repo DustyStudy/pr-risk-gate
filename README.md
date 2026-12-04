@@ -70,6 +70,15 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
 
+## Changes in v1.3.1
+
+Security hardening of the gate job (residual risk R5). The gate code in v1.3.1 is the same as at `207949c`, where the live test below ran; the release commit adds documentation only.
+
+- **Egress from the gate job is blocked.** harden-runner moves from `egress-policy: audit` to `block` and allows only `api.anthropic.com`, `api.github.com`, `github.com` and `registry.npmjs.org` (port 443), so a compromised npm package can no longer send the Anthropic key or the App token anywhere else. The AI step sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which stops Claude Code's telemetry call. A test pins the list.
+- **Known limits name the `pull_request_target` event policy** that public repositories need since 2026-12-02.
+
+`risk.py`, `ai_rate.sh`, the policy, the prompt, the permissions, both example workflows and the Claude Code pin (2.1.317) are unchanged. Live on the fixture with the gate at `207949c` (2026-12-04): a docs PR rated low and passed, harden-runner logged calls only to the four allowed endpoints and blocked none ([run](https://github.com/DustyStudy/factory-test-target/actions/runs/47357990047)). 116 unit tests pass.
+
 ## Changes in v1.3.0
 
 The gate code in v1.3.0 (`0523965`) is the same as at `6bd379c`, where the live tests below ran.
