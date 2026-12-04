@@ -54,8 +54,18 @@ jobs:
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        # Block, not audit: this job holds the App key and the Anthropic key. Endpoints seen on live run 46912944774:
+        # api.anthropic.com: the AI rating call (claude).
+        # api.github.com: the App token, the PR lookups and the check run (gh, gate.py).
+        # github.com: both checkouts (git).
+        # registry.npmjs.org: the Claude Code install (npm and its install.cjs).
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.anthropic.com:443
+            api.github.com:443
+            github.com:443
+            registry.npmjs.org:443
 
       # Only same-repository PRs are rated (SPEC rule 6). A fork run, or a run with no PR,
       # fails here; the last step then posts the failing check as the App.
@@ -200,6 +210,8 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DIFF_FILE: ${{ runner.temp }}/pr.diff
+          # No telemetry or update checks: the egress block above does not allow them.
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: |
           bash gate/scripts/ai_rate.sh > "$RUNNER_TEMP/ai.json"
 

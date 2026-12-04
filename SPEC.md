@@ -124,7 +124,7 @@ Inputs: `app_id` (string, required). Secrets: `PR_RISK_APP_KEY` (required), `ANT
 Guard: stop with a failing check if `workflow_run.head_repository.full_name` differs from `repository`, or `workflow_run.pull_requests` is empty.
 
 Steps:
-1. Harden runner (issue-factory's pin).
+1. Harden runner (issue-factory's pin) with `egress-policy: block`, allowing only `api.anthropic.com:443`, `api.github.com:443`, `github.com:443` and `registry.npmjs.org:443`. The AI step sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 2. Checkout this repo at `${{ job.workflow_sha }}` into `gate/`, persist-credentials false. Fail if the SHA is empty.
 3. (after step 5) Checkout the target at `${{ github.event.workflow_run.head_sha }}` with fetch-depth 0 into `target/`, persist-credentials false. Never run target code.
 4. Mint the App token with `actions/create-github-app-token` (pinned SHA from issue-factory or a verified release) using `app_id` and `PR_RISK_APP_KEY`, scoped to this repository, permissions `checks: write`, `pull-requests: read`, `contents: read`.
