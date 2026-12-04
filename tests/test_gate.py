@@ -516,5 +516,25 @@ class CheckNameTests(unittest.TestCase):
         self.assertIn(f"-f name={name} ", workflow)
 
 
+class EgressTests(unittest.TestCase):
+    def test_gate_job_blocks_egress_to_the_allow_list(self):
+        # The gate job holds both keys (R5): egress is blocked except for these four endpoints.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        self.assertEqual(workflow.count("egress-policy:"), 1)
+        self.assertIn(
+            "          egress-policy: block\n"
+            "          allowed-endpoints: >\n"
+            "            api.anthropic.com:443\n"
+            "            api.github.com:443\n"
+            "            github.com:443\n"
+            "            registry.npmjs.org:443\n"
+            "\n",
+            workflow,
+        )
+        self.assertIn('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"', workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
