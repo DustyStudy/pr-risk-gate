@@ -1,3 +1,16 @@
+# Release checklist: v1.3.1 (patch)
+
+Patch release for residual risk R5, from `main` at `0663609` (squash of PR 27, branch `fix/r5-egress-block`). Gate code identical to the live-tested `207949c` (`git diff 207949c 0663609` touches Markdown only). Released with the owner's go on 2026-12-04.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | PASS | 116 tests OK in an `ubuntu:24.04` container; CI (lint, tests, gitleaks, zizmor, Trivy, CodeQL) green on PR 27 at its final commit |
+| 2 | Gate job egress blocked and proven live | PASS | Fixture PR 70, caller pinned to `207949c`: gate run https://github.com/DustyStudy/factory-test-target/actions/runs/47357990047 passed; harden-runner logged calls only to the four allowed endpoints and blocked none; no telemetry call |
+| 3 | Trigger still fires on a public repo | PASS | GitHub blocks `pull_request_target` on public repos by default since 2026-12-02; with a repository Actions event policy allowing it, `pr-trigger` ran and fired the gate. Documented in README Known limits |
+| 4 | v1.3.1 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of the release PR; the fixture's caller moves from the branch pin `207949c` to the tag's commit |
+
+The v1.3.0 checklist below is unchanged except for R5 and G3, now FIXED.
+
 # Release checklist: v1.3.0
 
 Released as v1.3.0 at `0523965` (squash of PR 25, branch `release/v1.3.0`). Baseline: `main` at `5ba3c4f` (v1.2.0 plus the docs-only #23 and #24). The v1.2.0 checklist is in git at tag `v1.2.0`.
