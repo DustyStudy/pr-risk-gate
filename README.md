@@ -71,6 +71,14 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
 
+## Changes in v1.3.2
+
+Security fix for residual risk R3.
+
+- **The AI reason is redacted in the check run.** `gate.py` replaces matches of the policy's `secret_patterns` and any opaque token of 32 or more characters with `[redacted]`, in the summary and in the cached-rating marker, so a secret the model quotes from the diff is not shown. A short or unusual secret can still show, and a full commit SHA in a reason is also hidden.
+
+`risk.py`, `ai_rate.sh`, the policy, the prompt, the permissions, both example workflows and the Claude Code pin (2.1.317) are unchanged, so ratings and the eval evidence are as in v1.3.1. Ratings cached by v1.3.1 are reused and shown redacted. 117 unit tests pass.
+
 ## Changes in v1.3.1
 
 Security hardening of the gate job (residual risk R5). The gate code in v1.3.1 is the same as at `207949c`, where the live test below ran; the release commit adds documentation only.
