@@ -1,5 +1,7 @@
 # pr-risk-gate
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DustyStudy/pr-risk-gate/badge)](https://scorecard.dev/viewer/?uri=github.com/DustyStudy/pr-risk-gate)
+
 A merge gate that rates each pull request's risk and decides how much extra human review it needs. It can only add review requirements, never remove one.
 
 | Risk tier | Approvals the gate requires | Typical change or additional requirement |
