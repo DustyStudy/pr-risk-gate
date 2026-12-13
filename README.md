@@ -8,7 +8,7 @@ A merge gate that rates each pull request's risk and decides how much extra huma
 |---|---:|---|
 | Low | 0 | Small changes such as a typo or lint fix |
 | Medium | 1 | Most changes |
-| High | 2 | Requires CODEOWNERS sign-off on security-owned paths |
+| High | 2 | Workflows, code that CI or dev tooling runs (`Makefile`, local `action.yml`, `conftest.py`, `build.rs`, `setup.py`, `.pre-commit-config.yaml`, `.devcontainer/`, `.claude/`, package-manager config, some lockfiles), infrastructure, auth. Requires CODEOWNERS sign-off on security-owned paths |
 
 Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
 
@@ -18,7 +18,7 @@ The ruleset's native "required approving reviews" stays at **0**, so a low-risk 
 
 The rating comes from two sources, and the higher one wins:
 
-1. **Deterministic rules** (`policy/policy.json`): path rules for CI, infrastructure, auth, crypto, IAM, git plumbing and dependencies; diff size; deleted or shrunk tests; and a scan of added lines for secrets.
+1. **Deterministic rules** (`policy/policy.json`): path rules for CI, code that CI or dev tooling runs outside `.github/`, scripts that workflows call, infrastructure, auth, crypto, IAM, git plumbing and dependencies; diff size; deleted or shrunk tests; and a scan of added lines for secrets.
 2. **Claude**, with no built-in tools, reading the diff once. It can only raise the rating.
 
 A dedicated GitHub App posts the `pr-risk-gate` check. The branch ruleset requires a result from that App.
@@ -36,7 +36,8 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - The App key and the Anthropic key live in a **GitHub environment**, `pr-risk-gate`. Its deployment branch rule allows only the default branch. A PR or branch job cannot read them, and neither can a workflow from a branch that is not the default branch.
 - The gate reads the PR, rates the diff at the head commit, counts approvals and posts the check.
 - A PR into any branch other than the default branch fails its check.
-- The rating is cached per PR and head commit. Review events reuse it, so an approval cannot change the rating.
+- The rating is cached per PR, head commit and merge base. Review events reuse it, so an approval cannot change the rating. A base that moves under the PR changes the merge base and forces a fresh rating.
+- **Scripts that workflows call are a list you keep.** The `Script that a workflow runs` path rule rates `ci/`, `.ci/` and `scripts/ci/` high. The gate reads its policy from the pinned gate commit, so to list your own scripts (a `tools/release.sh` your workflow runs, say), add their globs to that rule in your fork of the gate and pin the fork.
 
 ## Security model
 
@@ -57,7 +58,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 
 - **Partly tested.** The main path runs live on the test repo (see Test status). Review-triggered runs are confirmed for a bot's comment review only, not for an approval. Not yet confirmed: everything listed as not tested there.
 - **A security-owned change has merged with zero reviews.** [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47) changed `docs/security/` and merged with no review under the solo test ruleset (0 required approvals, Require review from Code Owners). Its author was the only code owner and the only collaborator, and the gate rated it low. Whether the single owner or the zero count let it through is not known (test T1 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md)). Until that test has run with a second maintainer, do not rely on this setup to hold a security-owned change for a human. A solo maintainer cannot meet the code-owner requirement at all.
-- **A PR can edit its own review trigger.** `pull_request_review` runs the PR's copy of the trigger file, and there is no `pull_request_review_target`. A PR that removes that trigger keeps its earlier check result until its next push. CODEOWNERS on `.github/workflows/` and "Require review from Code Owners" on the ruleset make that edit visible and are meant to require security approval before merge. With one maintainer who is both the PR author and the only code owner, GitHub did not enforce that in a live test (see Test status).
+- **A PR can edit its own review trigger.** `pull_request_review` runs the PR's copy of the trigger file, and there is no `pull_request_review_target`. A PR that removes that trigger keeps its earlier check result until its next push, even if an approval is dismissed; Setup step 6 makes GitHub's own stale-approval dismissal and code-owner rule the backstop. CODEOWNERS on `.github/workflows/` and "Require review from Code Owners" on the ruleset make that edit visible and are meant to require security approval before merge. With one maintainer who is both the PR author and the only code owner, GitHub did not enforce that in a live test (see Test status).
 - **A failed mint leaves the earlier result standing.** If the App token cannot be minted (App outage, rotated key, wrong App ID), no failing check can be posted, and an older success on the SHA stays. The gate cannot invalidate it: only the App can write the App-pinned check. Confirmed live with a wrong App ID (see Test status). A commit pushed during the failure gets no check, so a ruleset that requires the check blocks it. What limits the damage is GitHub's own code-owner approval: a stale gate success cannot by itself merge a change on a security-owned path (not yet confirmed live: test T5 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md)). On unowned paths nothing else holds the PR, so watch for `pr-risk-gate` runs that fail at the mint step. Two fallbacks were considered and rejected: converting the PR to a draft with the job's token (reported to need `contents: write`, not confirmed), and closing the PR (Dependabot reads a closed PR as "ignore this version").
 - **The pusher comes from the repository activity log.** The gate excludes whoever moved the PR branch to the head commit (`repos/R/activity`), since commit author and committer are set by the pusher. If no activity entry names the push (lookup error, or the log lags just after a push), no approval counts: medium and high fail until the next review event re-runs the gate, and low is unaffected.
 - **Repository administrators are trusted.** They can change the environment and its protection rules. Rotate the App key in GitHub and in the environment if it leaks.
@@ -72,6 +73,16 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **AI reasons are redacted, not filtered.** The gate replaces matches of the policy's secret patterns and any 32+ character opaque token in the AI reason with `[redacted]` in the check run and its cache marker, so a short or unusual secret quoted by the model can still show.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
+
+## Unreleased
+
+Fixes from a security review (2026-12-13).
+
+- **Code that CI or dev tooling runs rates high.** It sat outside `.github/` and rated low, so a small change could merge with no human. A new high rule covers `Makefile` and `*.mk`, `action.yml`/`action.yaml` in any directory (a local action), `.pre-commit-config.yaml`, `conftest.py`, `setup.py`, `setup.cfg`, `tox.ini`, `noxfile.py`, `build.rs`, the Gradle wrapper (`gradlew`, `gradle-wrapper.properties`), `.devcontainer/` and `.devcontainer.json`, `.vscode/tasks.json`, `.claude/`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf` and the lockfiles `uv.lock`, `bun.lock`, `bun.lockb` and `composer.lock`. A second high rule, `Script that a workflow runs`, is the list to extend with your own workflow scripts (Design).
+- **The cached rating is bound to the merge base.** The marker now holds `base`, the merge base the rated diff started from, and the cache is used only when it still matches. `gate.py rating-cache get` and `gate.py run` take a required `--merge-base`, which the gate workflow computes.
+- **Setup requires "Dismiss stale approvals" and code-owner review on `.github/workflows/`**, and says why: a PR that drops its review trigger stops review events from re-running the gate.
+
+Upgrade: set the caller's pinned SHA to the release commit. The policy changed and old markers have no `base`, so expect one fresh AI rating per open PR on its next gate run. No setup, permission or secret changes beyond the ruleset settings above.
 
 ## Changes in v1.3.2
 
@@ -180,7 +191,8 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
    - Require your existing CI checks too. The gate does not replace tests.
    - Require approving reviews: **0**. The gate adds its count per tier (0, 1 or 2) on top. Whether GitHub enforces the next rule at a count of 0 is not verified (Known limits). If test T1 shows it does not, set this to **1**; a low-risk PR then needs one human too.
    - Require review from Code Owners. This is the GitHub-enforced human approval on security-owned paths, and the gate does not replace it.
-   - Dismiss stale approvals on new pushes.
+   - CODEOWNERS must own `.github/workflows/` (`CODEOWNERS.example` does), so the code-owner rule above covers a PR that edits its workflows.
+   - Dismiss stale approvals on new pushes. Required, not optional. A PR can rename or delete its own copy of `pr-trigger.yml`, and `pull_request_review` runs the PR's copy, so review events then stop re-running the gate. A dismissed or withdrawn approval may then not re-run the gate, and the earlier success stands until the next push. GitHub's own dismissal and its code-owner rule on `.github/workflows/` are what still hold in that case.
    - Leave "Require approval of the most recent reviewable push" **off**. GitHub documents it as requiring someone other than the last pusher to approve, so it would give low-risk PRs a human requirement, and a ruleset cannot scope it by risk tier (rulesets target branches, and bypass lists name actors, not PRs). The gate enforces the same rule on the tiers that need humans: an approval counts only on the head commit and never from the person who pushed it.
    - Block bypass for everyone, including admins.
 

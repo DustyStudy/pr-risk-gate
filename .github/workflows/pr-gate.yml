@@ -159,15 +159,28 @@ jobs:
           path: target
           persist-credentials: false
 
+      # The diff (base...head) starts at the merge base, so the cached rating is bound to it: a base that
+      # moves under the PR re-rates it. No merge base fails the job, as risk.py would.
+      - name: Find the merge base
+        id: mb
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+        run: |
+          merge_base="$(git -C target merge-base "$BASE_SHA" "$HEAD_SHA")"
+          echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
+
       # A review does not change the diff, so reuse the rating stored on the head commit's check run.
-      # gate.py trusts only check runs posted by this App. Any failure or empty result means a fresh rating.
+      # gate.py trusts only check runs posted by this App, rated at this merge base. Any failure or empty result
+      # means a fresh rating.
       - name: Read cached rating
         id: cache
         if: env.PR_NUMBER != ''
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
         run: |
           if python3 gate/scripts/gate.py rating-cache get --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --app-id "$APP_ID" \
+            --merge-base "$MERGE_BASE" \
             > "$RUNNER_TEMP/cached.json" \
             && [ -s "$RUNNER_TEMP/cached.json" ]; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
@@ -234,10 +247,11 @@ jobs:
         id: verdict
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
         run: |
           rc=0
           python3 gate/scripts/gate.py run --repo "$REPO" --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --app-id "$APP_ID" \
-            --base-ref "$DEFAULT_BRANCH" --policy gate/policy/policy.json --rating "$RUNNER_TEMP/rating.json" \
+            --base-ref "$DEFAULT_BRANCH" --merge-base "$MERGE_BASE" --policy gate/policy/policy.json --rating "$RUNNER_TEMP/rating.json" \
             --verdict-posted "$RUNNER_TEMP/verdict-posted" || rc=$?
           if [ -s "$RUNNER_TEMP/verdict-posted" ]; then
             echo "posted=true" >> "$GITHUB_OUTPUT"
