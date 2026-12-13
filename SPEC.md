@@ -89,18 +89,18 @@ Reply with ONLY one JSON object: `{"risk":"low|medium|high","verdict":"PASS|CHAN
 
 Subcommands:
 
-1. `python3 scripts/gate.py rating-cache get --repo OWNER/REPO --pr N --sha SHA --app-id ID`
+1. `python3 scripts/gate.py rating-cache get --repo OWNER/REPO --pr N --sha SHA --app-id ID --merge-base SHA`
    - Lists check runs on SHA named `policy.check_name` whose `app.id` equals `--app-id`. Newest (highest id) wins.
-   - Reads the marker `<!-- pr-risk-gate-rating: {...} -->` from that run's `output.text`. The marker holds the rating plus `"pr": N` and `"policy"` (`policy_id`: a short sha256 of the policy JSON with sorted keys plus `rater_digest`, the sha256 of `risk.py`, `ai_rate.sh` (which holds the rating schema) and `prompts/risk.md`).
-   - Prints the rating JSON (`{"deterministic","ai"}`, without `pr` and `policy`) only if the marker's `pr` equals `--pr` and its `policy` equals the current policy's `policy_id`, so a gate upgrade re-rates open PRs. Otherwise prints nothing. Exit 0 except on argument errors.
+   - Reads the marker `<!-- pr-risk-gate-rating: {...} -->` from that run's `output.text`. The marker holds the rating plus `"pr": N`, `"base"` (the merge base the rated diff started from) and `"policy"` (`policy_id`: a short sha256 of the policy JSON with sorted keys plus `rater_digest`, the sha256 of `risk.py`, `ai_rate.sh` (which holds the rating schema) and `prompts/risk.md`).
+   - Prints the rating JSON (`{"deterministic","ai"}`, without `pr`, `base` and `policy`) only if the marker's `pr` equals `--pr`, its `base` equals `--merge-base` and its `policy` equals the current policy's `policy_id`, so a gate upgrade, or a base that moves under the PR, re-rates it. Otherwise prints nothing. Exit 0 except on argument errors.
 
-2. `python3 scripts/gate.py run --repo OWNER/REPO --pr N --head-sha SHA --app-id ID --base-ref BRANCH --policy POLICY.json --rating RATING.json`
+2. `python3 scripts/gate.py run --repo OWNER/REPO --pr N --head-sha SHA --app-id ID --base-ref BRANCH --merge-base SHA --policy POLICY.json --rating RATING.json`
    - `RATING.json` = `{"deterministic": <risk.py output>, "ai": <ai_rate.sh output>}`. Unknown risk values or missing keys -> failure.
    - Fetches the PR (`repos/R/pulls/N`): author login, head SHA, state and base ref. If the PR head SHA is not `--head-sha`, or the PR is not open, -> failure ("PR moved or closed"). If the base ref is not `--base-ref` (the default branch) -> failure ("PR targets X, not the default branch").
    - Shared-commit check: lists open PRs whose head is `--head-sha` (`repos/R/commits/SHA/pulls`). More than one -> failure ("commit is the head of N open PRs").
    - Fetches all reviews (`--paginate`), applies rule 7, and counts distinct approvers. The pusher lookup (`repos/R/activity?ref=refs/heads/<head ref>`) runs only when a candidate approver remains; an unknown pusher adds a note to the summary.
    - `final = max_rank(deterministic.risk, ai.risk)`, `required = policy.approvals[final]` (low 0, medium 1, high 2). Passes iff `ai.verdict == "PASS"` AND `len(approvers) >= required`. Any other verdict value counts as CHANGES.
-   - Posts a completed check run as the App: `name=policy.check_name`, `head_sha`, `conclusion=success|failure`, `output.title`, `output.summary` (final risk, required vs. have, reasons, approver logins; reasons and logins rendered inert and capped), and `output.text` = the marker with rating, `pr` and `policy`.
+   - Posts a completed check run as the App: `name=policy.check_name`, `head_sha`, `conclusion=success|failure`, `output.title`, `output.summary` (final risk, required vs. have, reasons, approver logins; reasons and logins rendered inert and capped), and `output.text` = the marker with rating, `pr`, `base` (`--merge-base`) and `policy`.
    - Exit 0 on pass, 1 on fail. With `--verdict-posted FILE`, writes the conclusion to FILE only after the verdict check is posted, so the workflow's failure step does not post over it (listing check runs right after the POST can miss the new run).
    - On any error after the PR is identified: print the cause to stderr, post a failing check on the same SHA with no marker (best effort, errors ignored), exit 1. If the check name cannot be read from the policy, use the default `pr-risk-gate`.
    - Auth: `GH_TOKEN` env var (the App installation token), used by `gh`.
@@ -129,7 +129,7 @@ Steps:
 3. (after step 5) Checkout the target at `${{ github.event.workflow_run.head_sha }}` with fetch-depth 0 into `target/`, persist-credentials false. Never run target code.
 4. Mint the App token with `actions/create-github-app-token` (pinned SHA from issue-factory or a verified release) using `app_id` and `PR_RISK_APP_KEY`, scoped to this repository, permissions `checks: write`, `pull-requests: read`, `contents: read`.
 5. Read the PR number from `workflow_run.pull_requests[0]`. Read the base SHA from the PR itself (`repos/R/pulls/N`, App token), not from the event, which a re-run replays after a retarget: fail unless the PR is open, its head is `workflow_run.head_sha` and its base ref is the default branch.
-6. Reuse the cached rating: `gate.py rating-cache get --app-id`. If none, run `risk.py` on `base...head` (from `target/`), then `ai_rate.sh` with the Anthropic key only in that step. Diff produced with `git -c core.quotePath=false -C target diff --no-ext-diff --no-textconv --text --ignore-submodules=none`. Install Claude Code via npm with `--ignore-scripts`, version 2.1.317, only when this step runs.
+6. Find the merge base of the PR's base SHA and the head (`git merge-base`; none fails the job). Reuse the cached rating: `gate.py rating-cache get --app-id --merge-base`; `gate.py run` gets the same `--merge-base`. If none, run `risk.py` on `base...head` (from `target/`), then `ai_rate.sh` with the Anthropic key only in that step. Diff produced with `git -c core.quotePath=false -C target diff --no-ext-diff --no-textconv --text --ignore-submodules=none`. Install Claude Code via npm with `--ignore-scripts`, version 2.1.317, only when this step runs.
 7. Combine into `rating.json` with jq.
 8. `gate.py run` with the App token and the app ID.
 9. `if: (failure() || cancelled()) && steps.verdict.outputs.posted != 'true'` step: post a failing check as the App unless the App's newest check on the SHA already fails. Step 8 sets `posted` from `--verdict-posted`.

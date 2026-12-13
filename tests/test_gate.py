@@ -14,6 +14,7 @@ import gate
 
 HEAD = "a" * 40
 OLD = "b" * 40
+BASE = "c" * 40  # merge base the rating was taken from
 APP = 4242
 POLICY = {"check_name": "pr-risk-gate", "approvals": {"low": 0, "medium": 1, "high": 2}}
 
@@ -184,22 +185,22 @@ class PayloadTests(unittest.TestCase):
 
     def test_payload_and_marker_round_trip(self):
         r = rating("high", "medium")
-        p = gate.build_check_payload(POLICY, 7, HEAD, r, {"bob"}, False, "high", 2)
+        p = gate.build_check_payload(POLICY, 7, HEAD, r, {"bob"}, False, "high", 2, merge_base=BASE)
         self.assertEqual((p["name"], p["head_sha"], p["status"], p["conclusion"]),
                          ("pr-risk-gate", HEAD, "completed", "failure"))
         for part in ("high", "1 of 2", "CI or workflow file", "looks --> fine", "bob", "**AI review:** PASS",
                      "**Failed:** approvals 1 of 2 required"):
             self.assertIn(part, p["output"]["summary"])
         for verdict in ("CHANGES", None, "<b>PASS"):  # the summary never shows a raw verdict value
-            s = gate.build_check_payload(POLICY, 7, HEAD, rating("high", verdict=verdict), {"bob"}, False, "high", 2)
+            s = gate.build_check_payload(POLICY, 7, HEAD, rating("high", verdict=verdict), {"bob"}, False, "high", 2, merge_base=BASE)
             self.assertIn("**AI review:** CHANGES", s["output"]["summary"])
             self.assertIn("**Failed:** AI review: CHANGES; approvals 1 of 2 required", s["output"]["summary"])
             self.assertNotIn("<b>", s["output"]["summary"])
-        ok = gate.build_check_payload(POLICY, 7, HEAD, r, {"b", "c"}, True, "high", 2)["output"]["summary"]
+        ok = gate.build_check_payload(POLICY, 7, HEAD, r, {"b", "c"}, True, "high", 2, merge_base=BASE)["output"]["summary"]
         self.assertNotIn("**Failed:**", ok)
         self.assertEqual(p["output"]["text"].count("-->"), 1)  # rating text cannot close the comment
-        self.assertEqual(gate.parse_marker(p["output"]["text"]), {**r, "pr": 7, "policy": gate.policy_id(POLICY)})
-        self.assertEqual(gate.build_check_payload(POLICY, 7, HEAD, r, {"b", "c"}, True, "high", 2)["conclusion"], "success")
+        self.assertEqual(gate.parse_marker(p["output"]["text"]), {**r, "pr": 7, "policy": gate.policy_id(POLICY), "base": BASE})
+        self.assertEqual(gate.build_check_payload(POLICY, 7, HEAD, r, {"b", "c"}, True, "high", 2, merge_base=BASE)["conclusion"], "success")
 
     def test_ai_reason_is_redacted_in_summary_and_marker(self):
         with open(os.path.join(gate.HERE, "..", "policy", "policy.json")) as fh:
@@ -207,7 +208,7 @@ class PayloadTests(unittest.TestCase):
         key, token, opaque = "AKIA" + "ABCDEFGHIJ234567", 'token = "' + "s3cr3tvalue" * 2 + '"', "Zx9" * 13 + "q"
         r = rating("high")
         r["ai"]["reason"] = f"quotes {key} and {token} and {opaque} here"
-        p = gate.build_check_payload(policy, 7, HEAD, r, set(), False, "high", 2)
+        p = gate.build_check_payload(policy, 7, HEAD, r, set(), False, "high", 2, merge_base=BASE)
         for part in (key, "s3cr3tvalue", opaque):
             self.assertNotIn(part, p["output"]["summary"])
             self.assertNotIn(part, p["output"]["text"])
@@ -252,7 +253,7 @@ class CliTests(unittest.TestCase):
 
     def run_argv(self, policy=None, rating_path=None):
         return ["run", "--repo", "o/r", "--pr", "7", "--head-sha", HEAD, "--app-id", str(APP), "--base-ref", "main",
-                "--policy", policy or self.policy,
+                "--merge-base", BASE, "--policy", policy or self.policy,
                 "--rating", rating_path or self.write("rating.json", rating("low", "high"))]
 
     def run_gate(self, reviews_out, pr=None, head_prs=None, commit=None, perms=None, rating_data=None, activity=None,
@@ -307,7 +308,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((code, body["conclusion"]), (want, "failure" if want else "success"))
                 self.assertIn(text, body["output"]["summary"])
                 # The marker keeps the rating as given; one without a verdict is not reusable from the cache.
-                self.assertEqual(gate.parse_marker(body["output"]["text"]), None if verdict is None else {**r, "pr": 7, "policy": gate.policy_id(POLICY)})
+                self.assertEqual(gate.parse_marker(body["output"]["text"]), None if verdict is None else {**r, "pr": 7, "policy": gate.policy_id(POLICY), "base": BASE})
 
     def test_run_passes_across_pages_and_posts_check(self):
         pages = json.dumps([review("bob", "APPROVED")]) + json.dumps([review("carol", "APPROVED")])
@@ -482,8 +483,8 @@ class CliTests(unittest.TestCase):
 
     def test_cache_get_newest_run_wins_and_misses_are_silent(self):
         argv = ["rating-cache", "get", "--repo", "o/r", "--sha", HEAD, "--pr", "7", "--policy", self.policy,
-                "--app-id", str(APP)]
-        text = gate.build_check_payload(POLICY, 7, HEAD, rating("high"), set(), False, "high", 2)["output"]["text"]
+                "--merge-base", BASE, "--app-id", str(APP)]
+        text = gate.build_check_payload(POLICY, 7, HEAD, rating("high"), set(), False, "high", 2, merge_base=BASE)["output"]["text"]
         runs = {"check_runs": [
             {"id": 1, "name": "pr-risk-gate", "app": {"id": APP}, "output": {"text": "<!-- pr-risk-gate-rating: {} -->"}},
             {"id": 2, "name": "pr-risk-gate", "app": {"id": APP}, "output": {"text": text}},
@@ -500,9 +501,12 @@ class CliTests(unittest.TestCase):
         # Same SHA, different PR: the cached rating is not reused.
         other = [a if a != "7" else "8" for a in argv]
         self.assertEqual(self.run_main(other, [json.dumps(runs)])[:2], (0, ""))
+        # Same SHA and PR, but the base moved since the rating (another merge base): a miss, so the PR is re-rated.
+        moved = [a if a != BASE else OLD for a in argv]
+        self.assertEqual(self.run_main(moved, [json.dumps(runs)])[:2], (0, ""))
         # Rated under another policy (the gate was upgraded): a miss, so the PR is re-rated under the new one.
         stricter = gate.build_check_payload({**POLICY, "deleted_test_risk": "medium"}, 7, HEAD, rating("high"),
-                                            set(), False, "high", 2)["output"]["text"]
+                                            set(), False, "high", 2, merge_base=BASE)["output"]["text"]
         stale = {"check_runs": [{**runs["check_runs"][1], "output": {"text": stricter}}]}
         self.assertEqual(self.run_main(argv, [json.dumps(stale)])[:2], (0, ""))
         # Marker without a pr field (older run) is a miss.
@@ -514,6 +518,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_main(argv, [json.dumps(runs)])[:2], (0, ""))
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             gate.main(argv[:6] + argv[8:])  # --pr is required
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            gate.main(argv[:10] + argv[12:])  # --merge-base is required
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             gate.main(argv[:-2])  # --app-id is required
 

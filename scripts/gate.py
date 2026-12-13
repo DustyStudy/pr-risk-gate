@@ -125,7 +125,7 @@ def redact(text, policy):
     return LONG_TOKEN.sub("[redacted]", text)
 
 
-def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, required, notes=()):
+def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, required, notes=(), *, merge_base):
     # The AI reason is free text and can quote a secret from the diff (R3): redact it for the summary and the marker.
     if rating["ai"].get("reason"):
         rating = {**rating, "ai": {**rating["ai"], "reason": redact(rating["ai"]["reason"], policy)}}
@@ -149,7 +149,8 @@ def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, 
     # Escape < and > so rating text cannot close the HTML comment; still valid JSON.
     # "pr" binds the cached rating to one PR: the same SHA can be the head of several PRs.
     # "policy" binds it to the policy it was rated under: a gate upgrade re-rates open PRs.
-    compact = json.dumps({**rating, "pr": pr, "policy": policy_id(policy)}, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
+    # "base" binds it to the merge base the diff was taken from: a base that moves under the PR re-rates it.
+    compact = json.dumps({**rating, "pr": pr, "policy": policy_id(policy), "base": merge_base}, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
     marker = f"<!-- pr-risk-gate-rating: {compact} -->"
     return {
         "name": policy["check_name"],
@@ -228,7 +229,8 @@ def cmd_cache_get(args):
         runs = [r for p in pages for r in p["check_runs"]
                 if r["name"] == name and (r.get("app") or {}).get("id") == args.app_id]
         rating = parse_marker(max(runs, key=lambda r: r["id"])["output"]["text"]) if runs else None
-        if rating and rating.pop("pr", None) == args.pr and rating.pop("policy", None) == policy_id(policy):
+        if rating and ((rating.pop("pr", None), rating.pop("policy", None), rating.pop("base", None))
+                       == (args.pr, policy_id(policy), args.merge_base)):
             print(json.dumps(rating, separators=(",", ":")))
     # Cache miss by contract: nothing on stdout, exit 0, caller re-rates.
     # Covers an unreadable policy, a gh error and a response of an unexpected shape.
@@ -285,7 +287,8 @@ def cmd_run(args):
             lambda login: gh_api([f"repos/{args.repo}/collaborators/{quote(login, safe='')}/permission"])[0]["permission"],
         )
         passed, final, required = decide(rating, len(approvers), policy)
-        payload = build_check_payload(policy, args.pr, args.head_sha, rating, approvers, passed, final, required, notes)
+        payload = build_check_payload(policy, args.pr, args.head_sha, rating, approvers, passed, final, required, notes,
+                                      merge_base=args.merge_base)
         gh_api(["-X", "POST", f"repos/{args.repo}/check-runs", "--input", "-"], body=json.dumps(payload))
         if args.verdict_posted:
             # Tells the workflow's failure step that a verdict stands on this SHA, so it must not post over it.
@@ -330,6 +333,7 @@ def main(argv=None):
     cache.add_argument("--sha", required=True, type=sha)
     cache.add_argument("--pr", required=True, type=int)
     cache.add_argument("--app-id", required=True, type=int)
+    cache.add_argument("--merge-base", required=True, type=sha, help="merge base of the PR's base and head")
     cache.add_argument("--policy", default=DEFAULT_POLICY)
     cache.set_defaults(func=cmd_cache_get)
 
@@ -339,6 +343,7 @@ def main(argv=None):
     run.add_argument("--head-sha", required=True, type=sha)
     run.add_argument("--app-id", required=True, type=int)
     run.add_argument("--base-ref", required=True)
+    run.add_argument("--merge-base", required=True, type=sha, help="merge base the rating's diff was taken from")
     run.add_argument("--policy", required=True)
     run.add_argument("--rating", required=True)
     run.add_argument("--verdict-posted", help="file written once the verdict check is posted")

@@ -24,6 +24,14 @@ POLICY = {
          "globs": ["**/auth/**", "**/*auth*", "**/*auth*/**", "**/crypto/**", "**/secrets/**",
                    "**/*iam*", "**/*iam*/**", "**/*kms*", "**/*kms*/**",
                    "**/*security_group*", "**/*security_group*/**"]},
+        {"risk": "high", "reason": "Code that CI or dev tooling runs",
+         "globs": ["**/Makefile", "**/GNUmakefile", "**/*.mk", "**/action.yml", "**/action.yaml",
+                   ".pre-commit-config.yaml", "**/conftest.py", "**/setup.py", "**/setup.cfg", "**/tox.ini",
+                   "**/noxfile.py", "**/build.rs", "**/gradlew", "**/gradle-wrapper.properties",
+                   ".devcontainer/**", ".devcontainer.json", ".vscode/tasks.json", ".claude/**", "**/.npmrc",
+                   "**/.yarnrc", "**/.yarnrc.yml", "**/bunfig.toml", "**/pip.conf", "**/uv.lock",
+                   "**/bun.lock", "**/bun.lockb", "**/composer.lock"]},
+        {"risk": "high", "reason": "Script that a workflow runs", "globs": ["ci/**", ".ci/**", "scripts/ci/**"]},
         {"risk": "medium", "reason": "Dependency or build file",
          "globs": ["**/package-lock.json", "**/package.json", "**/yarn.lock", "**/pnpm-lock.yaml",
                    "**/poetry.lock", "**/pyproject.toml", "**/requirements*.txt", "**/Dockerfile*",
@@ -80,6 +88,9 @@ class ClassifyTest(unittest.TestCase):
     def test_plain_change_is_low(self):
         r = classify([("M", "src/app.py")], [("src/app.py", 3, "x = 1")], {"src/app.py": 1})
         self.assertEqual((r["risk"], r["reasons"], r["files"], r["lines"]), ("low", [], 1, 2))
+        # Root-only tooling rules do not reach look-alikes deeper in the tree.
+        for path in ("src/ci/x.py", "docs/claude/notes.md", "docs/.devcontainer.json"):
+            self.assertEqual(classify([("M", path)])["risk"], "low", path)
 
     def test_path_rules(self):
         cases = [
@@ -136,6 +147,40 @@ class ClassifyTest(unittest.TestCase):
             ("build.gradle", "medium", "Dependency or build file"),
             ("app/build.gradle.kts", "medium", "Dependency or build file"),
             ("settings.gradle", "medium", "Dependency or build file"),
+            # f. code that CI or dev tooling runs, outside .github/
+            ("Makefile", "high", "Code that CI or dev tooling runs"),
+            ("sub/makefile", "high", "Code that CI or dev tooling runs"),
+            ("action.yml", "high", "Code that CI or dev tooling runs"),
+            ("action.yaml", "high", "Code that CI or dev tooling runs"),
+            ("tools/act/action.yml", "high", "Code that CI or dev tooling runs"),  # uses: ./tools/act
+            ("make/rules.mk", "high", "Code that CI or dev tooling runs"),
+            ("crates/a/build.rs", "high", "Code that CI or dev tooling runs"),
+            ("gradlew", "high", "Code that CI or dev tooling runs"),
+            ("gradle/wrapper/gradle-wrapper.properties", "high", "Code that CI or dev tooling runs"),
+            (".devcontainer.json", "high", "Code that CI or dev tooling runs"),
+            (".yarnrc", "high", "Code that CI or dev tooling runs"),
+            ("bunfig.toml", "high", "Code that CI or dev tooling runs"),
+            (".pre-commit-config.yaml", "high", "Code that CI or dev tooling runs"),
+            ("conftest.py", "high", "Code that CI or dev tooling runs"),
+            ("pkg/conftest.py", "high", "Code that CI or dev tooling runs"),
+            ("setup.py", "high", "Code that CI or dev tooling runs"),
+            ("setup.cfg", "high", "Code that CI or dev tooling runs"),
+            ("tox.ini", "high", "Code that CI or dev tooling runs"),
+            ("noxfile.py", "high", "Code that CI or dev tooling runs"),
+            (".devcontainer/devcontainer.json", "high", "Code that CI or dev tooling runs"),
+            (".vscode/tasks.json", "high", "Code that CI or dev tooling runs"),
+            (".claude/settings.json", "high", "Code that CI or dev tooling runs"),
+            (".claude/hooks/pre.sh", "high", "Code that CI or dev tooling runs"),
+            (".npmrc", "high", "Code that CI or dev tooling runs"),
+            ("web/.yarnrc.yml", "high", "Code that CI or dev tooling runs"),
+            ("pip.conf", "high", "Code that CI or dev tooling runs"),
+            ("uv.lock", "high", "Code that CI or dev tooling runs"),
+            ("web/bun.lock", "high", "Code that CI or dev tooling runs"),
+            ("composer.lock", "high", "Code that CI or dev tooling runs"),
+            # g. scripts that workflows call (edit this rule's globs to match your workflows)
+            ("ci/build.sh", "high", "Script that a workflow runs"),
+            (".ci/release.py", "high", "Script that a workflow runs"),
+            ("scripts/ci/lint.sh", "high", "Script that a workflow runs"),
         ]
         for path, want, reason in cases:
             with self.subTest(path=path):
