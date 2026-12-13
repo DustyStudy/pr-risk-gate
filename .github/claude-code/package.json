@@ -1,0 +1,8 @@
+{
+  "name": "pr-risk-gate-claude-code",
+  "private": true,
+  "description": "Claude Code CLI pin for the gate job. npm ci installs it from package-lock.json.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.317"
+  }
+}

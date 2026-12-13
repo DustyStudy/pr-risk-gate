@@ -209,11 +209,15 @@ jobs:
       - name: Install Claude Code
         if: steps.cache.outputs.hit != 'true'
         working-directory: ${{ runner.temp }}
-        # Install without lifecycle scripts, then run only the package's own installer that fetches the native
-        # binary. Other packages' install scripts stay blocked.
+        # npm ci from the gate's hash-pinned lockfile (.github/claude-code), without lifecycle scripts, then run only
+        # the package's own installer that fetches the native binary. Other packages' install scripts stay blocked.
+        # The link puts claude on PATH where npm install -g did.
         run: |
-          npm install -g --ignore-scripts "@anthropic-ai/claude-code@2.1.317"
-          node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"
+          mkdir claude-code
+          cp "$GITHUB_WORKSPACE/gate/.github/claude-code/package.json" "$GITHUB_WORKSPACE/gate/.github/claude-code/package-lock.json" claude-code/
+          npm ci --prefix claude-code --ignore-scripts --no-audit --no-fund
+          node claude-code/node_modules/@anthropic-ai/claude-code/install.cjs
+          ln -s "$RUNNER_TEMP/claude-code/node_modules/.bin/claude" "$(npm prefix -g)/bin/claude"
           claude --version
 
       # The Anthropic key (environment secret) exists in this step only. The script exits 0 on every path and
