@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through GitHub private vulnerability reporting:
-open the **Security** tab of this repository and choose **Report a vulnerability**.
+open the **Security** tab of this repository and choose **[Report a vulnerability](https://github.com/DustyStudy/pr-risk-gate/security/advisories/new)**.
 
 Do not open a public issue, pull request or discussion for a suspected vulnerability.
 
