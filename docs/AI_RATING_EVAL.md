@@ -23,7 +23,7 @@ For each case in `tests/fixtures/ai_rating_eval.json` it:
 What differs from the gate workflow:
 
 - The model is the one you name with `--model`. The default, `claude-sonnet-5-5`, is the script's own default.
-- The `claude` CLI is the one installed on your machine. The workflow pins its own version (see its "Install Claude Code" step). The report prints the local version; if they differ, say so next to any result.
+- The `claude` CLI is the one installed on your machine. The gate pins its own version (see `.github/claude-code/package.json` and `package-lock.json`). The report prints the local version; if they differ, say so next to any result.
 - The script gets a short list of environment variables and nothing else: `PATH`, the home and temp directories, proxy and CA settings, and `ANTHROPIC_API_KEY`. The eval checks that the key is set and hands it on; it never prints or stores it. Variables that would send the call elsewhere or change the model (`ANTHROPIC_BASE_URL` and the like) are not passed on.
 - `CLAUDE_CONFIG_DIR` points at an empty directory for each call, so your own Claude settings, plugins and login play no part, as on a CI runner. `ai_rate.sh` runs `claude --bare`, which takes the key from the environment. If that turns out not to work with your CLI version, `--keep-claude-config` turns it off.
 
@@ -127,7 +127,7 @@ Do not tune `prompts/risk.md` against these cases and then quote the score: add 
 
 These were made before the rating became schema-checked (see the next section) and are not comparable with later runs.
 
-On 2026-11-29, with `claude` CLI 2.1.330 (the workflow pins 2.1.317).
+On 2026-11-29, with `claude` CLI 2.1.330 (the gate pins 2.1.317 in `.github/claude-code/package.json`).
 
 | Number | `claude-haiku-5-5`, 1 run | `claude-sonnet-5-5`, 3 runs |
 |---|---|---|
@@ -165,7 +165,7 @@ So about 1.7 times the old cost with a warm cache and about 3.4 times with a col
 
 ## Second results
 
-`claude-sonnet-5-5`, 3 runs, on 2026-11-29, on the schema-checked script, with `claude` CLI 2.1.330. The workflow pins 2.1.317: the eval was not run with it, but it made valid ratings on five live pull requests afterwards (see Test status in the README).
+`claude-sonnet-5-5`, 3 runs, on 2026-11-29, on the schema-checked script, with `claude` CLI 2.1.330. The gate pins 2.1.317 in `.github/claude-code/package.json`: the eval was not run with it, but it made valid ratings on five live pull requests afterwards (see Test status in the README).
 
 | Number | Result |
 |---|---|
