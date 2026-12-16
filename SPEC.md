@@ -38,6 +38,9 @@ tests/test_risk.py, tests/test_gate.py, tests/test_ai_rate.py, tests/test_eval_a
 tests/fixtures/ai_rating_eval.json   the eval's synthetic cases and labels
 .github/workflows/pr-gate.yml        reusable gate (workflow_call), runs in workflow_run context
 .github/workflows/ci.yml             this repo's own CI
+.github/workflows/scorecard.yml      OpenSSF Scorecard
+.github/claude-code/package.json     pins the Claude Code CLI version
+.github/claude-code/package-lock.json  hash-pinned lockfile for npm ci
 examples/pr-trigger.yml              the no-secret trigger a target repo copies
 examples/caller.yml                  the workflow_run caller a target repo copies
 ```
