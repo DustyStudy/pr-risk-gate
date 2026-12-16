@@ -41,6 +41,8 @@ tests/fixtures/ai_rating_eval.json   the eval's synthetic cases and labels
 .github/workflows/scorecard.yml      OpenSSF Scorecard
 .github/claude-code/package.json     pins the Claude Code CLI version
 .github/claude-code/package-lock.json  hash-pinned lockfile for npm ci
+.github/CODEOWNERS                   required reviewers for .github/, policy, prompts and the gate scripts
+.github/dependabot.yml               updates the pinned actions and the Claude Code CLI
 examples/pr-trigger.yml              the no-secret trigger a target repo copies
 examples/caller.yml                  the workflow_run caller a target repo copies
 ```
