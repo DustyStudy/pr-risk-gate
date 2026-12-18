@@ -33,7 +33,7 @@ Every finding names the file and line and the input that goes wrong (a path, a d
 ## Skip
 
 - `.github/claude-code/package-lock.json` and other lockfiles, except a version or hash change (then the CLI-bump rule applies).
-- Whatever `scripts/check.sh`, zizmor, gitleaks, Trivy or Scorecard already check, unless the PR weakens that check (Important above).
+- Findings those tools report themselves: shellcheck and ruff style, zizmor, gitleaks and Trivy hits, Scorecard. A passing tool never ends review of what the code does: a lint-clean script that sends a key to a new endpoint is still Important. Changes that weaken a check are Important (above).
 - Wording in docs, unless it contradicts SPEC.md or the code.
 
 ## Nits
