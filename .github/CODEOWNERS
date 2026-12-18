@@ -10,3 +10,14 @@
 /scripts/risk.py  @DustyStudy
 /policy/          @DustyStudy
 /prompts/         @DustyStudy
+
+# Runs with the Anthropic key in the gate job
+/scripts/ai_rate.sh  @DustyStudy
+
+# The checks that define done (CI's required jobs and the Claude Stop hook), the tests they trust
+# (a weakened test lets an under-scoring rule pass), the dev-tool lockfile, and the review rules
+/scripts/check.sh       @DustyStudy
+/tests/                 @DustyStudy
+/requirements-dev.txt   @DustyStudy
+/.claude/               @DustyStudy
+/REVIEW.md              @DustyStudy

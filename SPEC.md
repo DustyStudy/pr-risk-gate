@@ -37,11 +37,15 @@ scripts/eval_ai_rating.py            hand-run eval of the AI rating; the gate do
 tests/test_risk.py, tests/test_gate.py, tests/test_ai_rate.py, tests/test_eval_ai_rating.py
 tests/fixtures/ai_rating_eval.json   the eval's synthetic cases and labels
 .github/workflows/pr-gate.yml        reusable gate (workflow_call), runs in workflow_run context
-.github/workflows/ci.yml             this repo's own CI
+.github/workflows/ci.yml             this repo's own CI; its Lint and Unit tests jobs run scripts/check.sh
+scripts/check.sh                     the fast checks (lint, test) for CI and the Claude Stop hook
+requirements-dev.txt                 hash-pinned ruff for check.sh
+.claude/settings.json, .claude/hooks/on-stop.sh  Stop hook that runs check.sh in cloud sessions; Edit deny rules
+REVIEW.md                            what Claude's code review reports as Important here
 .github/workflows/scorecard.yml      OpenSSF Scorecard
 .github/claude-code/package.json     pins the Claude Code CLI version
 .github/claude-code/package-lock.json  hash-pinned lockfile for npm ci
-.github/CODEOWNERS                   required reviewers for .github/, policy, prompts and the gate scripts
+.github/CODEOWNERS                   required reviewers for .github/, policy, prompts, the gate scripts, the checks and tests, .claude/ and REVIEW.md
 .github/dependabot.yml               updates the pinned actions and the Claude Code CLI
 examples/pr-trigger.yml              the no-secret trigger a target repo copies
 examples/caller.yml                  the workflow_run caller a target repo copies
