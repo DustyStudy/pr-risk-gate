@@ -31,29 +31,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Shellcheck
-        run: shellcheck --severity=style scripts/*.sh
-
-      # Hash-pinned wheel, same pattern as the zizmor install below.
-      - name: Ruff and compile
+      # Ruff from the hash-pinned requirements-dev.txt (Linux wheel); shellcheck and jq come with the runner.
+      - name: Install ruff
         run: |
-          python3 -m venv "$RUNNER_TEMP/ruff"
-          echo "ruff==0.16.9 --hash=sha256:a21713e629d3e5bdb2f5c2def1cc7f04f47fa8e1a7eb0571b4a28e1da64bc728" > "$RUNNER_TEMP/ruff.txt"
-          "$RUNNER_TEMP/ruff/bin/pip" install --quiet --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/ruff.txt"
-          "$RUNNER_TEMP/ruff/bin/ruff" check .
-          python3 -m py_compile scripts/*.py
+          python3 -m venv "$RUNNER_TEMP/dev"
+          "$RUNNER_TEMP/dev/bin/pip" install --quiet --require-hashes --only-binary=:all: -r requirements-dev.txt
 
-      # Untrusted event text must reach a shell through env:, never by interpolation.
-      # shortcut: indentation-based scan of run: keys, not a YAML parser; zizmor's template-injection audit is the deeper check.
-      - name: No event interpolation in run blocks
-        run: |
-          awk '
-            { ind = match($0, /[^ ]/) - 1 }
-            /^ *(- )?run:/ { key = ind + ($0 ~ /^ *- / ? 2 : 0); inrun = 1 }
-            inrun && NF && ind <= key && $0 !~ /^ *(- )?run:/ { inrun = 0 }
-            inrun && /[$][{][{].*github[.]event/ { print FILENAME ":" FNR ": " $0; bad = 1 }
-            END { exit bad }
-          ' .github/workflows/*.yml examples/*.yml
+      # shellcheck, ruff, py_compile and the no-event-interpolation scan (scripts/check.sh, part lint).
+      - name: Lint
+        run: PATH="$RUNNER_TEMP/dev/bin:$PATH" bash scripts/check.sh lint
 
   test:
     name: Unit tests
@@ -73,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Unit tests
-        run: python3 -m unittest discover -s tests -v
+        run: bash scripts/check.sh test
 
   gitleaks:
     name: Secrets (Gitleaks)

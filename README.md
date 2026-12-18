@@ -81,6 +81,7 @@ Fixes from a security review (2026-12-13).
 - **Code that CI or dev tooling runs rates high.** It sat outside `.github/` and rated low, so a small change could merge with no human. A new high rule covers `Makefile` and `*.mk`, `action.yml`/`action.yaml` in any directory (a local action), `.pre-commit-config.yaml`, `conftest.py`, `setup.py`, `setup.cfg`, `tox.ini`, `noxfile.py`, `build.rs`, the Gradle wrapper (`gradlew`, `gradle-wrapper.properties`), `.devcontainer/` and `.devcontainer.json`, `.vscode/tasks.json`, `.claude/`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf` and the lockfiles `uv.lock`, `bun.lock`, `bun.lockb` and `composer.lock`. A second high rule, `Script that a workflow runs`, is the list to extend with your own workflow scripts (Design).
 - **The cached rating is bound to the merge base.** The marker now holds `base`, the merge base the rated diff started from, and the cache is used only when it still matches. `gate.py rating-cache get` and `gate.py run` take a required `--merge-base`, which the gate workflow computes.
 - **Setup requires "Dismiss stale approvals" and code-owner review on `.github/workflows/`**, and says why: a PR that drops its review trigger stops review events from re-running the gate.
+- **Claude agent baseline (repo tooling only; the gate, its policy and callers are unchanged).** `scripts/check.sh` runs the fast checks: `lint` (shellcheck, ruff, py_compile, no event interpolation in run blocks) and `test` (unit tests). CI's required `Lint (shellcheck, ruff, compile)` and `Unit tests` jobs call it, so their names stay the same. Ruff installs from the hash-pinned `requirements-dev.txt`. Gitleaks, zizmor and Trivy stay in CI only. A Stop hook in `.claude/settings.json` runs `check.sh` before Claude ends a turn in a cloud session and gives up after 3 failed tries. `REVIEW.md` sets what Claude's code review treats as Important here, and CODEOWNERS now also lists `scripts/ai_rate.sh`, `scripts/check.sh`, `tests/`, `.claude/`, `requirements-dev.txt` and `REVIEW.md`. Deny rules block Claude's Edit tool from changing the hook, the settings and `check.sh`; they are a guardrail only, because a shell command can still write those files, so CI is the gate.
 - **Claude Code is installed from a hash-pinned lockfile.** The gate runs `npm ci --ignore-scripts` from `.github/claude-code/package-lock.json` (still 2.1.317), then the package's own installer. Dependabot proposes bumps. No setup or secret changes for callers.
 
 Upgrade: set the caller's pinned SHA to the release commit. The policy changed and old markers have no `base`, so expect one fresh AI rating per open PR on its next gate run. No setup, permission or secret changes beyond the ruleset settings above.
@@ -202,6 +203,8 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 ```
 python -m unittest discover -s tests -v
 ```
+
+`bash scripts/check.sh` runs the unit tests and the lint checks the way CI does (`lint` or `test` runs one part). It needs python3, git, jq, shellcheck and ruff on PATH; install ruff with `pip install --require-hashes --only-binary=:all: -r requirements-dev.txt` (the hash is for the Linux wheel).
 
 How good the AI rating is, is a separate question: [docs/AI_RATING_EVAL.md](docs/AI_RATING_EVAL.md) describes a hand-run eval on synthetic pull requests and its results.
 
