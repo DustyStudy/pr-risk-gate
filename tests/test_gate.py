@@ -310,6 +310,54 @@ class CliTests(unittest.TestCase):
                 # The marker keeps the rating as given; one without a verdict is not reusable from the cache.
                 self.assertEqual(gate.parse_marker(body["output"]["text"]), None if verdict is None else {**r, "pr": 7, "policy": gate.policy_id(POLICY), "base": BASE})
 
+    def test_ai_approves_up_to_the_tier_and_posts_one_review(self):
+        app = review("gate-app[bot]", "APPROVED", type="Bot", assoc="NONE")
+        secret = rating("high")
+        secret["deterministic"]["reasons"] = ["possible secret in a.py:3"]
+        cases = (  # (ai_approves, rating, reviews, exit code, the App posts an approval)
+            ("none", rating("medium"), [], 1, False),
+            ("none", rating("low"), [], 0, False),
+            ("medium", rating("low"), [], 0, True),
+            ("medium", rating("medium"), [], 0, True),
+            ("medium", rating("high"), [], 1, False),
+            ("medium", rating("low", "high"), [], 1, False),
+            ("high", rating("high"), [], 0, True),
+            ("high", rating("high", verdict="CHANGES"), [], 1, False),
+            ("high", rating("high", verdict=None), [], 1, False),
+            ("high", secret, [], 1, False),
+            # Its own review fires the gate again: no second one. An approval of an older commit does not count.
+            ("high", rating("high"), [app], 0, False),
+            ("high", rating("high"), [{**app, "commit_id": OLD}], 0, True),
+            # A human who dismissed Claude's approval, or who wants changes, wins.
+            ("high", rating("high"), [{**app, "state": "DISMISSED"}], 1, False),
+            ("high", rating("high"), [{**app, "state": "DISMISSED", "commit_id": OLD}], 0, True),
+            ("high", rating("high"), [review("bob", "CHANGES_REQUESTED", OLD),
+                                      review("bob", "COMMENTED", at="2026-01-02T00:00:00Z")], 1, False),
+            ("high", rating("high"), [review("bob", "CHANGES_REQUESTED"),
+                                      review("bob", "APPROVED", at="2026-01-02T00:00:00Z")], 0, True),
+            # A request for changes from an outsider does not count.
+            ("high", rating("high"), [review("eve", "CHANGES_REQUESTED", assoc="NONE")], 0, True),
+        )
+        for tier, r, reviews, want, approves in cases:
+            with self.subTest(tier=tier, rating=r, reviews=reviews):
+                code, _, calls = self.run_gate(json.dumps(reviews), rating_data=r,
+                                               extra=["--ai-approves", tier, "--app-slug", "gate-app"])
+                self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (want, "failure" if want else "success"))
+                posted = [json.loads(b) for c, b in calls if "repos/o/r/pulls/7/reviews" in c and "POST" in c]
+                self.assertEqual([(p["event"], p["commit_id"]) for p in posted], [("APPROVE", HEAD)] if approves else [])
+
+    def test_ai_approval_fails_closed(self):
+        extra = ["--ai-approves", "high", "--app-slug", "gate-app"]
+        self.assertEqual(self.run_gate("[]", rating_data=rating("high"), extra=extra, post_fails=True)[0], 1)
+        # No slug: the App could not recognise its own review and would post one on every run.
+        code, _, calls = self.run_gate("[]", rating_data=rating("low"), extra=extra[:2])
+        self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            gate.main(self.run_argv() + ["--ai-approves", "all"])
+        # ai_covers recognises a secret by the text risk.py writes.
+        with open(os.path.join(gate.HERE, "risk.py"), encoding="utf-8") as f:
+            self.assertIn(gate.SECRET_REASON + "{", f.read())
+
     def test_run_passes_across_pages_and_posts_check(self):
         pages = json.dumps([review("bob", "APPROVED")]) + json.dumps([review("carol", "APPROVED")])
         code, _, calls = self.run_gate(pages)

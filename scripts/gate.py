@@ -15,6 +15,7 @@ DEFAULT_POLICY = os.path.join(HERE, "..", "policy", "policy.json")
 RATER_FILES = ("risk.py", "ai_rate.sh", os.path.join("..", "prompts", "risk.md"))
 TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
+SECRET_REASON = "possible secret in "  # how risk.py starts the reason for a secret_patterns hit
 DEFAULT_CHECK_NAME = "pr-risk-gate"  # used when the policy file cannot be read; matches policy.check_name
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 # What gh_api itself raises: gh failed, gh missing, or output that is not JSON.
@@ -79,6 +80,33 @@ def ai_verdict(rating):
     return "PASS" if rating["ai"].get("verdict") == "PASS" else "CHANGES"
 
 
+def ai_covers(rating, final, ai_approves):
+    """True when Claude's PASS stands in for the human approvals: final is at or below the ai_approves tier.
+
+    Never for a possible secret: a merge publishes it, and a PASS cannot take that back.
+    """
+    return (ai_approves != "none" and ai_verdict(rating) == "PASS"
+            and RANKS.index(final) <= RANKS.index(ai_approves)
+            and not any(str(r).startswith(SECRET_REASON) for r in rating["deterministic"].get("reasons") or []))
+
+
+def ai_objection(reviews, head_sha, app_login):
+    """Why a human's review stops Claude from approving, else None."""
+    latest = {}
+    for r in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        user = r.get("user") or {}
+        if user.get("login") == app_login and r.get("commit_id") == head_sha and r.get("state") == "DISMISSED":
+            return "Claude's approval of this commit was dismissed, so it does not approve again before a new push"
+        # As on GitHub, a request for changes stands until that person approves or it is dismissed: a comment
+        # or a new push does not clear it.
+        if (user.get("login") and user.get("type") != "Bot" and r.get("author_association") in HUMAN_ASSOCIATIONS
+                and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")):
+            latest[user["login"].lower()] = r["state"]
+    if "CHANGES_REQUESTED" in latest.values():
+        return "a reviewer requested changes, so Claude does not approve"
+    return None
+
+
 def failures(rating, approvals_count, required):
     """The unmet conditions, as shown in the check output. Empty -> the check passes."""
     return [
@@ -87,10 +115,13 @@ def failures(rating, approvals_count, required):
     ]
 
 
-def decide(rating, approvals_count, policy):
-    """-> (passed, final, required). Passes iff the AI verdict is PASS and the approvals are met."""
+def decide(rating, approvals_count, policy, ai_approves="none"):
+    """-> (passed, final, required). Passes iff the AI verdict is PASS and the approvals are met.
+
+    Up to the ai_approves tier, a PASS is the approval, so no human one is required.
+    """
     final = max_rank(rating["deterministic"]["risk"], rating["ai"]["risk"])
-    required = policy["approvals"][final]
+    required = 0 if ai_covers(rating, final, ai_approves) else policy["approvals"][final]
     return not failures(rating, approvals_count, required), final, required
 
 
@@ -259,7 +290,8 @@ def cmd_run(args):
             raise GateFailure(reason)
         policy, rating = load_json(args.policy), load_json(args.rating)
         pages = gh_api(["--paginate", f"repos/{args.repo}/pulls/{args.pr}/reviews?per_page=100"])
-        approvers = approvers_from_reviews([r for p in pages for r in p], args.head_sha, author)
+        reviews = [r for p in pages for r in p]
+        approvers = approvers_from_reviews(reviews, args.head_sha, author)
         # Whoever authored or committed the head commit never approves it.
         pushers = commit_logins(gh_api([f"repos/{args.repo}/commits/{args.head_sha}"])[0])
         candidates = {a for a in approvers if a.lower() not in pushers}
@@ -286,7 +318,26 @@ def cmd_run(args):
             candidates,
             lambda login: gh_api([f"repos/{args.repo}/collaborators/{quote(login, safe='')}/permission"])[0]["permission"],
         )
-        passed, final, required = decide(rating, len(approvers), policy)
+        ai_approves, app_login = args.ai_approves, f"{args.app_slug}[bot]"
+        if ai_approves != "none":
+            if not args.app_slug:  # without it the App's own review is not recognised, and each one re-runs the gate
+                raise GateFailure("--ai-approves needs --app-slug")
+            objection = ai_objection(reviews, args.head_sha, app_login)
+            if objection:
+                ai_approves = "none"
+                notes.append(objection)
+        passed, final, required = decide(rating, len(approvers), policy, ai_approves)
+        if ai_covers(rating, final, ai_approves):
+            notes.append(f"approved by Claude (it may approve up to {ai_approves} risk)")
+            # Before the check, so an approval that cannot be posted fails the check. Once per commit: the review
+            # event it fires runs the gate again.
+            if not any((r.get("user") or {}).get("login") == app_login and r.get("state") == "APPROVED"
+                       and r.get("commit_id") == args.head_sha for r in reviews):
+                gh_api(["-X", "POST", f"repos/{args.repo}/pulls/{args.pr}/reviews", "--input", "-"], body=json.dumps({
+                    "commit_id": args.head_sha, "event": "APPROVE",
+                    "body": f"Claude approved this commit: {final} risk, no problem found in the diff. "
+                            f"Reasons are in the `{policy['check_name']}` check.",
+                }))
         payload = build_check_payload(policy, args.pr, args.head_sha, rating, approvers, passed, final, required, notes,
                                       merge_base=args.merge_base)
         gh_api(["-X", "POST", f"repos/{args.repo}/check-runs", "--input", "-"], body=json.dumps(payload))
@@ -346,6 +397,9 @@ def main(argv=None):
     run.add_argument("--merge-base", required=True, type=sha, help="merge base the rating's diff was taken from")
     run.add_argument("--policy", required=True)
     run.add_argument("--rating", required=True)
+    run.add_argument("--ai-approves", choices=("none", *RANKS), default="none",
+                     help="highest risk tier where the AI's PASS is the approval; the App then posts an approving review")
+    run.add_argument("--app-slug", default="", help="the App's slug, to recognise its own reviews")
     run.add_argument("--verdict-posted", help="file written once the verdict check is posted")
     run.set_defaults(func=cmd_run)
 
