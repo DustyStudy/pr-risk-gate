@@ -16,6 +16,12 @@ on:
         description: ID of the GitHub App that posts the check (a variable, not a secret).
         type: string
         required: true
+      ai_approves:
+        description: >-
+          Highest risk tier Claude may approve without a human: none, low, medium or high. Above none, the App
+          posts an approving review and needs Pull requests read and write.
+        type: string
+        default: none
     secrets:
       PR_RISK_APP_KEY:
         description: Private key of the GitHub App. Read from the pr-risk-gate environment; the caller passes nothing.
@@ -121,7 +127,8 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-checks: write
-          permission-pull-requests: read
+          # Write only to post Claude's approving review.
+          permission-pull-requests: ${{ inputs.ai_approves != 'none' && 'write' || 'read' }}
           permission-contents: read
 
       # The event's base SHA is a snapshot: a re-run replays it after a retarget. Rate against the PR's
@@ -220,6 +227,17 @@ jobs:
           ln -s "$RUNNER_TEMP/claude-code/node_modules/.bin/claude" "$(npm prefix -g)/bin/claude"
           claude --version
 
+      # From the API, not the event: who opened the PR, and who wrote, signed and pushed each commit.
+      # A failed lookup means an ordinary PR.
+      - name: Is this Dependabot's own PR?
+        id: dependabot
+        if: steps.cache.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          result="$(python3 gate/scripts/gate.py is-dependabot --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA")"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
       # The Anthropic key (environment secret) exists in this step only. The script exits 0 on every path and
       # prints a high-risk fallback on any failure (or when there is no key).
       - name: AI risk (API key only here, no token, no tools)
@@ -227,6 +245,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DIFF_FILE: ${{ runner.temp }}/pr.diff
+          DEPENDABOT: ${{ steps.dependabot.outputs.result }}
           # No telemetry or update checks: the egress block above does not allow them.
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: |
@@ -252,10 +271,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
+          AI_APPROVES: ${{ inputs.ai_approves }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           rc=0
           python3 gate/scripts/gate.py run --repo "$REPO" --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --app-id "$APP_ID" \
             --base-ref "$DEFAULT_BRANCH" --merge-base "$MERGE_BASE" --policy gate/policy/policy.json --rating "$RUNNER_TEMP/rating.json" \
+            --ai-approves "$AI_APPROVES" --app-slug "$APP_SLUG" \
             --verdict-posted "$RUNNER_TEMP/verdict-posted" || rc=$?
           if [ -s "$RUNNER_TEMP/verdict-posted" ]; then
             echo "posted=true" >> "$GITHUB_OUTPUT"

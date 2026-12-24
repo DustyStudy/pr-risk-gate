@@ -168,7 +168,7 @@ class PayloadTests(unittest.TestCase):
 
     def test_rater_digest_changes_with_each_rating_file(self):
         # ai_rate.sh holds the model flags, the JSON schema and the validation, so it must be one of them.
-        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "risk.md"})
+        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "risk.md", "dependabot.md"})
         with tempfile.TemporaryDirectory() as tmp:
             here = os.path.join(tmp, "scripts")
             os.makedirs(os.path.join(tmp, "prompts"))
@@ -217,6 +217,19 @@ class PayloadTests(unittest.TestCase):
         self.assertIn(key, r["ai"]["reason"])  # the caller's rating is not changed
         self.assertEqual(gate.redact("touches a.py, b.py; low risk", policy), "touches a.py, b.py; low risk")
 
+    def test_a_missing_ai_answer_is_not_cached(self):
+        for reason, cached in (("AI rating unavailable: CLI exit 1", False), ("AI rating disabled (no key)", False),
+                               ("diff too large to rate", True), ("adds a helper", True)):
+            r = rating("high", "high", "CHANGES")
+            r["ai"]["reason"] = reason
+            p = gate.build_check_payload(POLICY, 7, HEAD, r, set(), False, "high", 2, merge_base=BASE)
+            self.assertEqual(gate.parse_marker(p["output"]["text"]) is not None, cached, reason)
+            self.assertIn(reason, p["output"]["summary"])
+        with open(os.path.join(gate.HERE, "ai_rate.sh"), encoding="utf-8") as f:
+            script = f.read()
+        for prefix in gate.AI_NO_ANSWER:
+            self.assertIn(f'fallback "{prefix}', script)
+
     def test_parse_marker_rejects_bad_input(self):
         for text in (None, "", "no marker", "<!-- pr-risk-gate-rating: {oops -->",
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"bogus","verdict":"PASS"}} -->',
@@ -224,6 +237,45 @@ class PayloadTests(unittest.TestCase):
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"low"}} -->',
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"low","verdict":null}} -->'):
             self.assertIsNone(gate.parse_marker(text))
+
+
+def bot_commit(sha=HEAD, author="dependabot[bot]", committer="web-flow", verified=True):
+    return {"sha": sha, "author": {"login": author}, "committer": {"login": committer},
+            "commit": {"verification": {"verified": verified}}}
+
+
+BOT_PR = {**pull(), "user": {"login": "dependabot[bot]", "type": "Bot"}}
+
+
+class DependabotTests(unittest.TestCase):
+    def test_only_dependabots_own_verified_commits(self):
+        bot = "dependabot[bot]"
+        self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], [push(bot), push(bot, OLD)], HEAD))
+        # A push that a later force push removed from the PR does not matter.
+        self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit()], [push(bot), push("alice", BASE)], HEAD))
+        # Commits that all look like Dependabot's, as after a squash merge of an edited Dependabot PR into this branch.
+        pushes = {"by a person": [push("mallory"), push(bot, OLD)], "below the head, by a person": [push(bot), push("mallory", OLD)],
+                  "of the head unknown": [push(bot, OLD)], "without an actor": [{"after": HEAD}], "none": []}
+        for name, activity in pushes.items():
+            with self.subTest(push=name):
+                self.assertFalse(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], activity, HEAD))
+        cases = {
+            "opened by a person": (pull(), [bot_commit()]),
+            "a person named like the bot": ({**BOT_PR, "user": {"login": "dependabot[bot]", "type": "User"}}, [bot_commit()]),
+            "a person pushed on top": (BOT_PR, [bot_commit(OLD), bot_commit(author="alice")]),
+            "a person pushed below": (BOT_PR, [bot_commit(OLD, author="alice"), bot_commit()]),
+            "claimed author, unsigned": (BOT_PR, [bot_commit(verified=False)]),
+            "claimed author, signed by a person": (BOT_PR, [bot_commit(committer="alice")]),
+            "truthy, not true": (BOT_PR, [bot_commit(verified="yes")]),
+            "no verification": (BOT_PR, [{**bot_commit(), "commit": {}}]),
+            "no author": (BOT_PR, [{**bot_commit(), "author": None}]),
+            "no commits": (BOT_PR, []),
+            "list stops before the head": (BOT_PR, [bot_commit(OLD)]),
+            "head moved": ({**BOT_PR, "head": {"sha": OLD}}, [bot_commit()]),
+        }
+        for name, (pr, commits) in cases.items():
+            with self.subTest(name):
+                self.assertFalse(gate.is_dependabot(pr, commits, [push(bot), push(bot, OLD)], HEAD))
 
 
 class CliTests(unittest.TestCase):
@@ -309,6 +361,65 @@ class CliTests(unittest.TestCase):
                 self.assertIn(text, body["output"]["summary"])
                 # The marker keeps the rating as given; one without a verdict is not reusable from the cache.
                 self.assertEqual(gate.parse_marker(body["output"]["text"]), None if verdict is None else {**r, "pr": 7, "policy": gate.policy_id(POLICY), "base": BASE})
+
+    def test_ai_approves_up_to_the_tier_and_posts_one_review(self):
+        app = review("gate-app[bot]", "APPROVED", type="Bot", assoc="NONE")
+        secret = rating("high")
+        secret["deterministic"]["reasons"] = ["possible secret in a.py:3"]
+        cases = (  # (ai_approves, rating, reviews, exit code, the App posts an approval)
+            ("none", rating("medium"), [], 1, False),
+            ("none", rating("low"), [], 0, False),
+            ("medium", rating("low"), [], 0, True),
+            ("medium", rating("medium"), [], 0, True),
+            ("medium", rating("high"), [], 1, False),
+            ("medium", rating("low", "high"), [], 1, False),
+            ("high", rating("high"), [], 0, True),
+            ("high", rating("high", verdict="CHANGES"), [], 1, False),
+            ("high", rating("high", verdict=None), [], 1, False),
+            ("high", secret, [], 1, False),
+            # Its own review fires the gate again: no second one. An approval of an older commit does not count.
+            ("high", rating("high"), [app], 0, False),
+            ("high", rating("high"), [{**app, "commit_id": OLD}], 0, True),
+            # A human who dismissed Claude's approval, or who wants changes, wins.
+            ("high", rating("high"), [{**app, "state": "DISMISSED"}], 1, False),
+            ("high", rating("high"), [{**app, "state": "DISMISSED", "commit_id": OLD}], 0, True),
+            ("high", rating("high"), [review("bob", "CHANGES_REQUESTED", OLD),
+                                      review("bob", "COMMENTED", at="2026-01-02T00:00:00Z")], 1, False),
+            ("high", rating("high"), [review("bob", "CHANGES_REQUESTED"),
+                                      review("bob", "APPROVED", at="2026-01-02T00:00:00Z")], 0, True),
+            # The author can dismiss a request for changes, so a dismissed review holds until that person approves.
+            ("high", rating("high"), [review("bob", "DISMISSED", OLD)], 1, False),
+            # The latest review by time decides, whatever the list order or the login's case.
+            ("high", rating("high"), [review("BOB", "CHANGES_REQUESTED", at="2026-01-02T00:00:00Z"),
+                                      review("bob", "APPROVED")], 1, False),
+            # Write access decides whose request counts, not the association: eve has read, zed's lookup fails.
+            ("high", rating("high"), [review("bob", "CHANGES_REQUESTED", assoc="NONE")], 1, False),
+            ("high", rating("high"), [review("eve", "CHANGES_REQUESTED", assoc="NONE")], 0, True),
+            ("high", rating("high"), [review("zed", "CHANGES_REQUESTED")], 1, False),
+            ("high", rating("high"), [review("lint[bot]", "CHANGES_REQUESTED", type="Bot")], 0, True),
+        )
+        for tier, r, reviews, want, approves in cases:
+            with self.subTest(tier=tier, rating=r, reviews=reviews):
+                code, _, calls = self.run_gate(json.dumps(reviews), rating_data=r, perms={"eve": "read", "zed": "error"},
+                                               extra=["--ai-approves", tier, "--app-slug", "gate-app"])
+                self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (want, "failure" if want else "success"))
+                posted = [json.loads(b) for c, b in calls if "repos/o/r/pulls/7/reviews" in c and "POST" in c]
+                self.assertEqual([(p["event"], p["commit_id"]) for p in posted], [("APPROVE", HEAD)] if approves else [])
+
+    def test_ai_approval_fails_closed(self):
+        extra = ["--ai-approves", "high", "--app-slug", "gate-app"]
+        # The review is posted before the check, so one that cannot be posted never follows a success.
+        code, _, calls = self.run_gate("[]", rating_data=rating("high"), extra=extra, post_fails=True)
+        posts = [(c, json.loads(b)) for c, b in calls if "POST" in c]
+        self.assertEqual((code, [b.get("event") or b["conclusion"] for _, b in posts]), (1, ["APPROVE", "failure"]))
+        # No slug: the App could not recognise its own review and would post one on every run.
+        code, _, calls = self.run_gate("[]", rating_data=rating("low"), extra=extra[:2])
+        self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            gate.main(self.run_argv() + ["--ai-approves", "all"])
+        # ai_covers recognises a secret by the text risk.py writes.
+        with open(os.path.join(gate.HERE, "risk.py"), encoding="utf-8") as f:
+            self.assertIn(gate.SECRET_REASON + "{", f.read())
 
     def test_run_passes_across_pages_and_posts_check(self):
         pages = json.dumps([review("bob", "APPROVED")]) + json.dumps([review("carol", "APPROVED")])
@@ -481,6 +592,18 @@ class CliTests(unittest.TestCase):
                 body = json.loads(api.call_args.kwargs["body"])
                 self.assertEqual((body["name"], body["head_sha"], body["conclusion"]), (name, HEAD, "failure"))
 
+    def test_is_dependabot_command_reads_every_page_and_defaults_to_false(self):
+        argv = ["is-dependabot", "--repo", "o/r", "--pr", "7", "--sha", HEAD]
+        pages = json.dumps([bot_commit(OLD)]) + json.dumps([bot_commit()])
+        pushed = json.dumps([push("dependabot[bot]")])
+        self.assertEqual(self.run_main(argv, [json.dumps(BOT_PR), pages, pushed])[:2], (0, "true\n"))
+        mixed = json.dumps([bot_commit(OLD, author="alice")]) + json.dumps([bot_commit()])
+        for outputs in ([json.dumps(BOT_PR), mixed, pushed], [json.dumps(BOT_PR), "not json"],
+                        [json.dumps(BOT_PR), '{"message":"x"}', pushed], ["", ""],
+                        [json.dumps(BOT_PR), pages, json.dumps([push("mallory")])], [json.dumps(BOT_PR), pages, "not json"]):
+            with self.subTest(outputs=outputs):
+                self.assertEqual(self.run_main(argv, list(outputs))[:2], (0, "false\n"))
+
     def test_cache_get_newest_run_wins_and_misses_are_silent(self):
         argv = ["rating-cache", "get", "--repo", "o/r", "--sha", HEAD, "--pr", "7", "--policy", self.policy,
                 "--merge-base", BASE, "--app-id", str(APP)]
@@ -535,6 +658,17 @@ class CheckNameTests(unittest.TestCase):
         self.assertEqual(name, gate.DEFAULT_CHECK_NAME)
         self.assertIn(f"check-runs?check_name={name}&", workflow)
         self.assertIn(f"-f name={name} ", workflow)
+
+
+class AiApprovesWorkflowTests(unittest.TestCase):
+    def test_off_by_default_and_write_only_when_on(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        self.assertIn("        type: string\n        default: none\n", workflow)
+        self.assertIn("permission-pull-requests: ${{ inputs.ai_approves != 'none' && 'write' || 'read' }}", workflow)
+        self.assertIn('--ai-approves "$AI_APPROVES" --app-slug "$APP_SLUG"', workflow)
+        self.assertIn("          DEPENDABOT: ${{ steps.dependabot.outputs.result }}\n", workflow)
 
 
 class EgressTests(unittest.TestCase):

@@ -157,6 +157,40 @@ class AiRateTests(unittest.TestCase):
         self.assertEqual(self.rate(envelope(OK), script=script), OK)
         self.assertEqual(self.args()[self.args().index("-p") + 1], "Rate this diff.")
 
+    def test_dependabot_prompt_is_added_only_for_exactly_true(self):
+        prompts = {}
+        for name in ("risk", "dependabot"):
+            with open(os.path.join(ROOT, "prompts", name + ".md"), encoding="utf-8") as f:
+                prompts[name] = f.read().rstrip("\n")
+        for value, extra in (("true", True), ("false", False), ("", False), ("TRUE", False)):
+            with self.subTest(value):
+                self.assertEqual(self.rate(envelope(OK), extra={"DEPENDABOT": value}), OK)
+                args = "\n".join(self.args())
+                self.assertIn(prompts["risk"], args)
+                self.assertEqual(prompts["dependabot"] in args, extra)
+
+    def test_missing_dependabot_prompt_fails_closed(self):
+        tree = os.path.join(self.dir.name, "tree")
+        os.makedirs(os.path.join(tree, "scripts"))
+        os.mkdir(os.path.join(tree, "prompts"))
+        script = shutil.copy(SCRIPT, os.path.join(tree, "scripts", "ai_rate.sh"))
+        shutil.copy(os.path.join(ROOT, "prompts", "risk.md"), os.path.join(tree, "prompts", "risk.md"))
+        self.assertFallback(self.rate(envelope(OK), script=script, extra={"DEPENDABOT": "true"}), "no prompt")
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, "args")))
+
+    def test_api_error_is_logged_only_when_nothing_was_billed(self):
+        refused = envelope(result="Invalid API key\n::warning::x", is_error=True, total_cost_usd=0)
+        self.assertFallback(self.rate(refused, rc=1), "CLI exit 1")
+        self.assertEqual(json.loads(self.stderr.splitlines()[-1]), {"api_error": "Invalid API key\n::warning::x"})
+        self.assertFalse(any(line.startswith("::") for line in self.stderr.splitlines()))
+        # After a billed turn the text can be the model's, which may quote the diff.
+        self.rate(envelope(result="quotes the diff", is_error=True, total_cost_usd=0.01), rc=1)
+        self.assertNotIn("quotes the diff", self.stderr)
+
+    def test_a_model_reason_cannot_pass_for_a_fallback(self):
+        r = self.rate(envelope({"risk": "high", "verdict": "CHANGES", "reason": "AI rating unavailable: x"}))
+        self.assertEqual(r, {"risk": "high", "verdict": "CHANGES", "reason": "The AI rating unavailable: x"})
+
     def test_size_cap_is_inclusive(self):
         with open(self.diff, "wb") as f:
             f.write(b"x" * 60000)

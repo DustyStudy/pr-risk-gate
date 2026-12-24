@@ -2,7 +2,7 @@
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DustyStudy/pr-risk-gate/badge)](https://scorecard.dev/viewer/?uri=github.com/DustyStudy/pr-risk-gate)
 
-A merge gate that rates each pull request's risk and decides how much extra human review it needs. It can only add review requirements, never remove one.
+A merge gate that rates each pull request's risk and decides how much extra human review it needs. It can only add review requirements, never remove one. An opt-in setting, `ai_approves`, changes that: Claude's PASS then replaces the human approvals up to a tier you choose ([Claude as the approver](#claude-as-the-approver-opt-in)). The rest of this README describes the default, with the setting off.
 
 | Risk tier | Approvals the gate requires | Typical change or additional requirement |
 |---|---:|---|
@@ -22,6 +22,44 @@ The rating comes from two sources, and the higher one wins:
 2. **Claude**, with no built-in tools, reading the diff once. It can only raise the rating.
 
 A dedicated GitHub App posts the `pr-risk-gate` check. The branch ruleset requires a result from that App.
+
+## Claude as the approver (opt-in)
+
+Set `ai_approves` in the caller to the highest tier Claude may approve without a human:
+
+| `ai_approves` | Low | Medium | High |
+|---|---|---|---|
+| `none` (default) | no human needed | 1 human | 2 humans |
+| `low` | Claude | 1 human | 2 humans |
+| `medium` | Claude | Claude | 2 humans |
+| `high` | Claude | Claude | Claude |
+
+On a PASS at or below that tier, the gate asks for no human approval and the App posts an approving review on the head commit. Claude never merges: a person does, unless you turn on auto-merge.
+
+Claude does not approve, and the human count applies, when:
+
+- the verdict is `CHANGES`, which includes every AI error, timeout and diff over 60,000 bytes. This fails the check whoever approves;
+- the rules found a possible secret in an added line;
+- a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
+- Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
+
+The human count for low risk is 0, so on a low-risk PR the last two only withhold Claude's review: the check still passes. The gate does not withdraw a review Claude already posted; at medium and high risk the check then fails until people approve.
+
+What you accept by turning it on:
+
+- **One model call that sees only the diff becomes the approval.** It does not see the rest of the repository or run anything. A bug it misses, or a prompt injection that makes it say PASS, passes the gate with no human review. With `high` that includes workflows, IAM and infrastructure. Use `high` only where the person who merges reads the change. With more than one maintainer, use `medium` or lower.
+- **Your CI checks must be required in the ruleset**, or a PR whose tests fail can still merge.
+- **`pr-risk-gate` must be a required check, and stale approvals must be dismissed on push.** Claude's review alone is not enough: it stays on the PR if the same commit later rates worse, and then only the failing check blocks the merge. The same holds for a PR retargeted to another branch, so set both rules on every branch that requires approvals.
+
+Setup: give the App **Pull requests: read and write**, accept the new permission on its installation, then set `ai_approves` in the caller. Without the permission the mint step fails and no check is posted.
+
+**GitHub does not count the App's review toward a ruleset's required approvals.** On a live test (2026-12-24, the App with Contents read) a PR with the App's approval and every check green stayed at `REVIEW_REQUIRED`. So leave the native count at 0 and let the required `pr-risk-gate` check hold the merge. The review event the App fires runs the gate once more, and it stops there. An App's review is not a code-owner approval, so "Require review from Code Owners" still needs a person.
+
+### Dependabot PRs
+
+A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR, and wrote, signed and pushed every commit in it, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `CHANGES` on a new major version, a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. It still rates a dependency change `high`, so only `ai_approves: high` lets Claude approve these PRs. One commit by anyone else puts the PR back on the ordinary prompt. That includes GitHub's "Update branch" button: comment `@dependabot rebase` instead.
+
+This trusts Dependabot and the registry, not the new version's code, which nobody has read. Set a `cooldown` in `dependabot.yml` so a hijacked release has time to be found (security updates skip it), and require CI.
 
 ## Design
 
@@ -64,8 +102,8 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Repository administrators are trusted.** They can change the environment and its protection rules. Rotate the App key in GitHub and in the environment if it leaks.
 - **Workflows that run in the trusted context stay trusted.** Protect the default branch: changes to the trigger, the caller or the gate must go through reviewed merges.
 - **The CLI version is not part of the rating fingerprint.** After a change to the Claude Code pin alone, cached ratings are reused until the PR's next push.
-- **Rating re-rolls.** A marker-less failure as the newest App check forces a fresh AI rating. The deterministic floor still applies.
-- **Dependabot PRs.** It is not known whether a Dependabot run can read the App key. If it cannot, its check fails at the mint step, which is fail-closed. Verify this on a live run.
+- **Rating re-rolls.** A marker-less failure as the newest App check forces a fresh AI rating. So does a Claude call that gave no answer, and each new attempt can cost up to the $0.25 budget. The deterministic floor still applies.
+- **Dependabot PRs.** GitHub documents that a `workflow_run` workflow can read secrets even when the run that triggered it could not, but this has not run live with a Dependabot PR. If the gate cannot read the App key, it fails at the mint step, which is fail-closed.
 - **An outsider can fail the check on a shared commit.** The trigger runs for fork PRs so that they get a failing check. Anyone can open a fork PR whose head is the same commit as an open same-repository PR; the gate then posts a failure on that commit, and the shared-commit rule keeps failing it while the fork PR is open. This blocks a merge but never allows one. Close the fork PR and re-run the gate.
 - **A re-run uses the gate version of the original run.** GitHub re-runs a workflow run at the commit it first ran on, so a writer who re-runs a gate run from before a pin upgrade gets the older gate's verdict on an unchanged head commit. Writers are trusted to start runs; a new push or review runs the current pin.
 - **Public repos need an Actions event policy for `pull_request_target`.** Since 2026-12-02 GitHub blocks that event on public repositories by default, so `pr-trigger` fails at startup and the gate never runs; a ruleset that requires the check then blocks every PR. Add a repository Actions policy (Settings, Actions, Policies) with a "Restrict events" rule that allows `pull_request_target` and every other event your workflows use, because the list is an allow-list.
@@ -76,8 +114,11 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 
 ## Unreleased
 
-Fixes from a security review (2026-12-13).
+An opt-in approver, and fixes from a security review (2026-12-13).
 
+- **Claude can be the approver, if you opt in.** The new workflow input `ai_approves` (default `none`, no change) lets a PASS replace the human approvals up to a tier, and the App then posts an approving review. See [Claude as the approver](#claude-as-the-approver-opt-in).
+- **Dependabot PRs get their own prompt** (`prompts/dependabot.md`), with or without `ai_approves`, once the gate has checked that every commit is Dependabot's.
+- **A Claude call that fails is no longer cached, and its API error is in the job log.** Before, a bad key or an outage stuck to the commit until the next push, and the log showed only `CLI exit 1`.
 - **Code that CI or dev tooling runs rates high.** It sat outside `.github/` and rated low, so a small change could merge with no human. A new high rule covers `Makefile` and `*.mk`, `action.yml`/`action.yaml` in any directory (a local action), `.pre-commit-config.yaml`, `conftest.py`, `setup.py`, `setup.cfg`, `tox.ini`, `noxfile.py`, `build.rs`, the Gradle wrapper (`gradlew`, `gradle-wrapper.properties`), `.devcontainer/` and `.devcontainer.json`, `.vscode/tasks.json`, `.claude/`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf` and the lockfiles `uv.lock`, `bun.lock`, `bun.lockb` and `composer.lock`. A second high rule, `Script that a workflow runs`, is the list to extend with your own workflow scripts (Design).
 - **The cached rating is bound to the merge base.** The marker now holds `base`, the merge base the rated diff started from, and the cache is used only when it still matches. `gate.py rating-cache get` and `gate.py run` take a required `--merge-base`, which the gate workflow computes.
 - **Setup requires "Dismiss stale approvals" and code-owner review on `.github/workflows/`**, and says why: a PR that drops its review trigger stops review events from re-running the gate.
@@ -180,7 +221,7 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 
 ## Setup
 
-1. **Create the GitHub App** in the organisation or account that owns the target repos. Permissions: Checks read and write, Pull requests read, Contents read, Metadata read. No webhook. Install it on the target repos only.
+1. **Create the GitHub App** in the organisation or account that owns the target repos. Permissions: Checks read and write, Pull requests read (read and write if you set `ai_approves`), Contents read, Metadata read. No webhook. Install it on the target repos only.
 2. **Create the environment** `pr-risk-gate` in each target repo. Under deployment branches, allow only the default branch.
 3. **Store the secrets in the environment**, not as repository secrets: `PR_RISK_APP_KEY` (the App's private key) and `ANTHROPIC_API_KEY`. Store the App ID as the repository variable `PR_RISK_APP_ID`. Remove any repository secrets with these names.
    The gate job sets `environment: pr-risk-gate` and reads both secrets by these names. The caller job passes both by name (`PR_RISK_APP_KEY: ${{ secrets.PR_RISK_APP_KEY }}`, `ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}`), and the gate job's environment supplies the values. No repository-level secret may exist with either name. Verified on the test repo: PR #36 rated low with an AI PASS and posted its check through the App.

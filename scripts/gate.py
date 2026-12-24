@@ -12,9 +12,13 @@ RANKS = ("low", "medium", "high")
 MARKER_RE = re.compile(r"<!-- pr-risk-gate-rating: (.*?) -->")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_POLICY = os.path.join(HERE, "..", "policy", "policy.json")
-RATER_FILES = ("risk.py", "ai_rate.sh", os.path.join("..", "prompts", "risk.md"))
+RATER_FILES = ("risk.py", "ai_rate.sh", os.path.join("..", "prompts", "risk.md"), os.path.join("..", "prompts", "dependabot.md"))
+# How ai_rate.sh starts the reason when it got no answer: a passing fault, so the rating is not cached.
+AI_NO_ANSWER = ("AI rating unavailable", "AI rating disabled")
+DEPENDABOT = "dependabot[bot]"
 TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
+SECRET_REASON = "possible secret in "  # how risk.py starts the reason for a secret_patterns hit
 DEFAULT_CHECK_NAME = "pr-risk-gate"  # used when the policy file cannot be read; matches policy.check_name
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 # What gh_api itself raises: gh failed, gh missing, or output that is not JSON.
@@ -74,9 +78,49 @@ def with_write_access(logins, permission_of):
     return ok
 
 
+def may_write(login, permission_of):
+    """False only when the lookup says login has no write access. A failed lookup -> True, so an objection holds."""
+    try:
+        return permission_of(login) in WRITE_PERMISSIONS
+    except (*GH_ERRORS, LookupError, TypeError) as e:
+        print(f"permission lookup failed for {login}: {_cause(e)}", file=sys.stderr)
+        return True
+
+
 def ai_verdict(rating):
     """PASS only for the exact string; missing or any other value -> CHANGES (fail closed)."""
     return "PASS" if rating["ai"].get("verdict") == "PASS" else "CHANGES"
+
+
+def ai_covers(rating, final, ai_approves):
+    """True when Claude's PASS stands in for the human approvals: final is at or below the ai_approves tier.
+
+    Never for a possible secret: a merge publishes it, and a PASS cannot take that back.
+    """
+    return (ai_approves != "none" and ai_verdict(rating) == "PASS"
+            and RANKS.index(final) <= RANKS.index(ai_approves)
+            and not any(str(r).startswith(SECRET_REASON) for r in rating["deterministic"].get("reasons") or []))
+
+
+def ai_dismissed(reviews, head_sha, app_login):
+    """True when the App's own review of head_sha was dismissed: it must not approve that commit again."""
+    return any((r.get("user") or {}).get("login") == app_login and r.get("commit_id") == head_sha
+               and r.get("state") == "DISMISSED" for r in reviews)
+
+
+def objectors(reviews):
+    """Human logins whose latest approve, request-changes or dismissed review is not an approval, on any commit.
+
+    A comment or a push does not clear a request for changes. A dismissed review counts too: the PR author can
+    dismiss one, and the API does not say what it was. No association filter: the caller checks write access.
+    """
+    latest = {}
+    for r in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        user = r.get("user") or {}
+        if (user.get("login") and user.get("type") != "Bot"
+                and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")):
+            latest[user["login"].lower()] = r["state"]
+    return {login for login, state in latest.items() if state != "APPROVED"}
 
 
 def failures(rating, approvals_count, required):
@@ -87,10 +131,13 @@ def failures(rating, approvals_count, required):
     ]
 
 
-def decide(rating, approvals_count, policy):
-    """-> (passed, final, required). Passes iff the AI verdict is PASS and the approvals are met."""
+def decide(rating, approvals_count, policy, ai_approves="none"):
+    """-> (passed, final, required). Passes iff the AI verdict is PASS and the approvals are met.
+
+    Up to the ai_approves tier, a PASS is the approval, so no human one is required.
+    """
     final = max_rank(rating["deterministic"]["risk"], rating["ai"]["risk"])
-    required = policy["approvals"][final]
+    required = 0 if ai_covers(rating, final, ai_approves) else policy["approvals"][final]
     return not failures(rating, approvals_count, required), final, required
 
 
@@ -161,7 +208,9 @@ def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, 
             "title": f"{final} risk: {len(approvers)}/{required} approvals",
             "summary": "\n".join(lines)[:TEXT_LIMIT],
             # Oversized rating: skip the cache marker (next run re-rates) rather than fail the POST.
-            "text": marker if len(marker) <= TEXT_LIMIT else "rating too large to cache",
+            # No answer from the AI: skip it too, so a re-run asks again.
+            "text": ("AI gave no rating, so it is not cached" if str(rating["ai"].get("reason")).startswith(AI_NO_ANSWER)
+                     else marker if len(marker) <= TEXT_LIMIT else "rating too large to cache"),
         },
     }
 
@@ -180,6 +229,26 @@ def parse_marker(text):
     except (ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def is_dependabot(pr, commits, activity, head_sha):
+    """True only if Dependabot opened the PR, and wrote and pushed every commit in it, each with a verified signature.
+
+    The signature is not enough: a squash merge of a Dependabot PR into another branch gives a commit that GitHub
+    signs with Dependabot as its author, whoever edited the PR before. The activity log names who really pushed.
+    """
+    shas = {c.get("sha") for c in commits}
+    return (
+        head_pushers(activity, head_sha) == {DEPENDABOT}
+        and all((a.get("actor") or {}).get("login") == DEPENDABOT for a in activity if a.get("after") in shas)
+        and (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
+        and (pr.get("head") or {}).get("sha") == head_sha
+        # The list is oldest first and stops at 250 commits, so a longer PR does not end on the head commit.
+        and bool(commits) and commits[-1].get("sha") == head_sha
+        and all((c.get("author") or {}).get("login") == DEPENDABOT
+                and (c.get("committer") or {}).get("login") == "web-flow"
+                and ((c.get("commit") or {}).get("verification") or {}).get("verified") is True for c in commits)
+    )
 
 
 def shared_commit_failure(open_prs, head_sha):
@@ -239,6 +308,21 @@ def cmd_cache_get(args):
     return 0
 
 
+def cmd_dependabot(args):
+    try:
+        pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
+        pages = gh_api(["--paginate", f"repos/{args.repo}/pulls/{args.pr}/commits?per_page=100"])
+        ref = quote(f"refs/heads/{pr['head']['ref']}", safe="")
+        activity = gh_api(["--paginate", f"repos/{args.repo}/activity?ref={ref}&per_page=100"])
+        result = is_dependabot(pr, [c for p in pages for c in p], [a for p in activity for a in p], args.sha)
+    # Unknown -> an ordinary PR, which gets the stricter prompt.
+    except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
+        print(f"Dependabot lookup failed: {_cause(e)}", file=sys.stderr)
+        result = False
+    print("true" if result else "false")
+    return 0
+
+
 def cmd_run(args):
     try:  # resolve the name first so the failure check below can always be posted
         check_name = load_json(args.policy)["check_name"]
@@ -259,7 +343,8 @@ def cmd_run(args):
             raise GateFailure(reason)
         policy, rating = load_json(args.policy), load_json(args.rating)
         pages = gh_api(["--paginate", f"repos/{args.repo}/pulls/{args.pr}/reviews?per_page=100"])
-        approvers = approvers_from_reviews([r for p in pages for r in p], args.head_sha, author)
+        reviews = [r for p in pages for r in p]
+        approvers = approvers_from_reviews(reviews, args.head_sha, author)
         # Whoever authored or committed the head commit never approves it.
         pushers = commit_logins(gh_api([f"repos/{args.repo}/commits/{args.head_sha}"])[0])
         candidates = {a for a in approvers if a.lower() not in pushers}
@@ -282,11 +367,34 @@ def cmd_run(args):
                 candidates = {a for a in candidates if a.lower() not in pushed_by}
         # Needs the App's Metadata read permission. `.permission` is the legacy level:
         # maintain is reported as write and triage as read.
-        approvers = with_write_access(
-            candidates,
-            lambda login: gh_api([f"repos/{args.repo}/collaborators/{quote(login, safe='')}/permission"])[0]["permission"],
-        )
-        passed, final, required = decide(rating, len(approvers), policy)
+        def permission_of(login):
+            return gh_api([f"repos/{args.repo}/collaborators/{quote(login, safe='')}/permission"])[0]["permission"]
+
+        approvers = with_write_access(candidates, permission_of)
+        ai_approves, app_login = args.ai_approves, f"{args.app_slug}[bot]"
+        if ai_approves != "none":
+            if not args.app_slug:  # without it the App's own review is not recognised, and each one re-runs the gate
+                raise GateFailure("--ai-approves needs --app-slug")
+            objection = None
+            if ai_dismissed(reviews, args.head_sha, app_login):
+                objection = "Claude's approval of this commit was dismissed, so it does not approve again before a new push"
+            elif any(may_write(login, permission_of) for login in sorted(objectors(reviews))):
+                objection = "a reviewer's request for changes, or a dismissed review, is open, so Claude does not approve"
+            if objection:
+                ai_approves = "none"
+                notes.append(objection)
+        passed, final, required = decide(rating, len(approvers), policy, ai_approves)
+        if ai_covers(rating, final, ai_approves):
+            notes.append(f"approved by Claude (it may approve up to {ai_approves} risk)")
+            # Before the check, so an approval that cannot be posted fails the check. Once per commit: the review
+            # event it fires runs the gate again.
+            if not any((r.get("user") or {}).get("login") == app_login and r.get("state") == "APPROVED"
+                       and r.get("commit_id") == args.head_sha for r in reviews):
+                gh_api(["-X", "POST", f"repos/{args.repo}/pulls/{args.pr}/reviews", "--input", "-"], body=json.dumps({
+                    "commit_id": args.head_sha, "event": "APPROVE",
+                    "body": f"Claude approved this commit: {final} risk, no problem found in the diff. "
+                            f"Reasons are in the `{policy['check_name']}` check.",
+                }))
         payload = build_check_payload(policy, args.pr, args.head_sha, rating, approvers, passed, final, required, notes,
                                       merge_base=args.merge_base)
         gh_api(["-X", "POST", f"repos/{args.repo}/check-runs", "--input", "-"], body=json.dumps(payload))
@@ -337,6 +445,12 @@ def main(argv=None):
     cache.add_argument("--policy", default=DEFAULT_POLICY)
     cache.set_defaults(func=cmd_cache_get)
 
+    dependabot = sub.add_parser("is-dependabot")
+    dependabot.add_argument("--repo", required=True, type=repo)
+    dependabot.add_argument("--pr", required=True, type=int)
+    dependabot.add_argument("--sha", required=True, type=sha)
+    dependabot.set_defaults(func=cmd_dependabot)
+
     run = sub.add_parser("run")
     run.add_argument("--repo", required=True, type=repo)
     run.add_argument("--pr", required=True, type=int)
@@ -346,6 +460,9 @@ def main(argv=None):
     run.add_argument("--merge-base", required=True, type=sha, help="merge base the rating's diff was taken from")
     run.add_argument("--policy", required=True)
     run.add_argument("--rating", required=True)
+    run.add_argument("--ai-approves", choices=("none", *RANKS), default="none",
+                     help="highest risk tier where the AI's PASS is the approval; the App then posts an approving review")
+    run.add_argument("--app-slug", default="", help="the App's slug, to recognise its own reviews")
     run.add_argument("--verdict-posted", help="file written once the verdict check is posted")
     run.set_defaults(func=cmd_run)
 

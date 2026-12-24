@@ -168,8 +168,8 @@ def judge(rc: int, stdout: str, stderr: str) -> dict:
 
     ai_rate.sh exits 0 and prints high/CHANGES on every failure, so that output alone proves nothing.
     A call is scored only if its reason is not one of the script's fixed fallback reasons AND the CLI's
-    summary line on stderr shows one clean call. A model could write a fallback reason itself; that is
-    indistinguishable from the script's "invalid rating" path, so it is not scored either.
+    summary line on stderr shows one clean call. ai_rate.sh rewrites a model reason that starts with
+    "AI rating"; a model that copies the size-cap reason is still ambiguous, so it is not scored.
     """
     summaries = []
     for line in stderr.splitlines():

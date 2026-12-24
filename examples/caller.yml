@@ -25,6 +25,9 @@ jobs:
     uses: DustyStudy/pr-risk-gate/.github/workflows/pr-gate.yml@0000000000000000000000000000000000000000 # vX.Y.Z
     with:
       app_id: ${{ vars.PR_RISK_APP_ID }}
+      # Optional: the highest risk tier Claude may approve without a human (low, medium or high). Off by default.
+      # Read "Claude as the approver" in the README first; the App needs Pull requests read and write.
+      # ai_approves: medium
     # Pass both secrets by name. The values come from the pr-risk-gate environment, which the
     # gate job enters; these repository-level names resolve to nothing, so no repository secret may exist with them.
     secrets:
