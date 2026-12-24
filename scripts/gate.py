@@ -262,9 +262,13 @@ def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: F
     )
 
 
-def already_merged(pr, head_sha):
-    """True if this commit is what was merged: there is nothing left to gate, and a failing check would be false."""
-    return pr.get("merged") is True and (pr.get("head") or {}).get("sha") == head_sha
+def already_merged(pr, head_sha, base_ref):
+    """True if this commit was merged into base_ref: nothing is left to gate, and a failing check would be false.
+
+    Merged into any other branch does not count: the same commit can still head an open PR into base_ref.
+    """
+    return (pr.get("merged") is True and (pr.get("head") or {}).get("sha") == head_sha
+            and (pr.get("base") or {}).get("ref") == base_ref)
 
 
 def shared_commit_failure(open_prs, head_sha):
@@ -362,7 +366,7 @@ def cmd_run(args):
         check_name = DEFAULT_CHECK_NAME
     try:
         pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
-        if already_merged(pr, args.head_sha):
+        if already_merged(pr, args.head_sha, args.base_ref):
             print("the PR is already merged: no check posted")
             return 0
         if pr.get("state") != "open" or (pr.get("head") or {}).get("sha") != args.head_sha:

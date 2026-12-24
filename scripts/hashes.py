@@ -17,8 +17,21 @@ NPM_REGISTRY = "https://registry.npmjs.org/"
 MAX_LOOKUPS = 200  # one request per release; the workflow also stops the script after two minutes
 NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 VERSION = r"[A-Za-z0-9][A-Za-z0-9.+!_-]*"
-PINNED = re.compile(rf"({NAME})(?:\[[A-Za-z0-9._, -]*\])?==({VERSION})(?:\s*;[^#]*?)?((?:\s+--hash=sha256:[0-9a-f]{{64}})+)", re.ASCII)
+# On a line with single spaces. pip reads options from the first word that starts with "-", so no word of the marker may,
+# and only this spelling of --hash is accepted. "$" is left out because pip expands ${VARIABLES}.
+MARKER = r" ?; ?[^\s$-][^\s$]*(?: [^\s$-][^\s$]*)*"
+PINNED = re.compile(rf"({NAME})(?:\[[A-Za-z0-9._,-]*\])?==({VERSION})(?:{MARKER})?((?: --hash=sha256:[0-9a-f]{{64}})+)", re.ASCII)
+LINE_END = "(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])"  # where str.splitlines, and so pip, ends a line
 NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9_~-][A-Za-z0-9._~-]*", re.ASCII)
+
+
+def may_hold_pip_hashes(text):
+    """True if pip could find a hash option in this text. It takes any prefix of --hash, and joins lines on a backslash."""
+    # pip decodes a file by its coding comment, so the option could be spelled in a way that does not show here.
+    if any(re.match(r"\s*#.*coding[:=]\s*(?!utf-8\b)", line, re.IGNORECASE) for line in text.split("\n")[:2]):
+        return True
+    text = re.sub(rf"\\+{LINE_END}\\*", "", text.replace("\0", ""))  # NULs: UTF-16 and UTF-32, which pip knows by the BOM
+    return re.search(r"--h|sha(?:256|384|512):", text) is not None
 
 
 class Unverifiable(Exception):
@@ -70,7 +83,8 @@ def new_npm(base, head):
                 continue
             name = path.rpartition("node_modules/")[2]
             # A workspace, a link, a bundled package and an alias have no hash of their own under their own name.
-            if "node_modules/" not in path or entry.get("name", name) != name or not NPM_NAME.fullmatch(name):
+            if ("node_modules/" not in path or entry.get("name", name) != name or not NPM_NAME.fullmatch(name)
+                    or entry.get("link") or entry.get("inBundle")):
                 raise Unverifiable("a new package lock entry is not a plain registry package")
             if not entry["resolved"].startswith(NPM_REGISTRY) or not re.fullmatch(VERSION, entry["version"], re.ASCII):
                 raise Unverifiable("a new package lock entry does not come from the npm registry")
@@ -101,7 +115,7 @@ def verified(files, fetch):
     for path, base, head in files:
         if path.rpartition("/")[2] in NPM_LOCKS:
             wanted += [(npm_hashes, k, v) for k, v in new_npm(base, head).items()]
-        elif "--hash=" in base or "--hash=" in head:
+        elif may_hold_pip_hashes(base) or may_hold_pip_hashes(head):
             wanted += [(pypi_hashes, k, v) for k, v in new_pypi(base, head).items()]
     if len(wanted) > MAX_LOOKUPS:
         raise Unverifiable("too many new releases to look up")
@@ -121,15 +135,12 @@ def changed_files(repo_dir, base, head):
 
     def show(sha, path):
         # ls-tree first, so a file that is missing on one side is told apart from a failure.
-        return git("show", f"{sha}:{path}").decode() if git("ls-tree", "-z", sha, "--", f":(literal){path}") else ""
+        # A byte that is not UTF-8 becomes a surrogate, which no check below accepts.
+        return git("show", f"{sha}:{path}").decode(errors="surrogateescape") if git("ls-tree", "-z", sha, "--", f":(literal){path}") else ""
 
     names = git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=all", base, head)
     for path in names.decode().split("\0")[:-1]:
-        try:
-            yield path, show(base, path), show(head, path)
-        except UnicodeDecodeError:  # a binary file, or a lock file pip or npm might read in another encoding
-            if path.rpartition("/")[2] in NPM_LOCKS or path.endswith((".txt", ".in")):
-                raise
+        yield path, show(base, path), show(head, path)
 
 
 def main(argv=None):

@@ -67,7 +67,7 @@ This trusts Dependabot and the registry, not the new version's code, which nobod
 
 ### Bumps made by hand
 
-For any other PR, the gate looks up the package hashes it adds (`scripts/hashes.py`): the `--hash=sha256:` pins in pip requirements files on PyPI, and the `integrity` values in npm lock files (`lockfileVersion` 3) on npm. Only if every one is published for exactly that package and version, and not yanked, it adds `prompts/hashes.md`, which tells Claude so. One hash, pin or entry that the gate cannot check leaves the ordinary prompt. Not covered: other lock files (uv, Poetry, Yarn, pnpm), private registries, action SHAs and container digests.
+For any other PR, the gate looks up the package hashes it adds (`scripts/hashes.py`): the `--hash=sha256:` pins in pip requirements files on PyPI, and the `integrity` values in npm lock files (`lockfileVersion` 3) on npm. Only if every one is published for exactly that package and version, and not yanked, it adds `prompts/hashes.md`, which tells Claude so. One hash, pin or entry that the gate cannot check leaves the ordinary prompt. Not covered: other lock files (uv, Poetry, Yarn, pnpm), private registries, action SHAs and container digests. A changed script or doc that mentions `--hash` or a `sha256:` value cannot be checked either.
 
 This proves that a hash is the registry's, not that the release is safe. The lookup sends the names and versions of newly pinned packages to pypi.org and registry.npmjs.org, which matters if a private repo pins packages with confidential names.
 
@@ -127,7 +127,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 
 - **"Update branch" keeps Dependabot's prompt.** The gate accepts a merge of the default branch on a Dependabot PR when git, repeating the merge, gets exactly the same files. See [Dependabot PRs](#dependabot-prs).
 - **Package hashes are checked against PyPI and npm.** When every hash a PR adds is published for its release, Claude is told so and no longer refuses the PR because a diff cannot show it. See [Bumps made by hand](#bumps-made-by-hand).
-- **No false failure on a merged PR.** Merging while the run started by Claude's own approval was still going left a red `pr-risk-gate` check on the merged commit. The gate now posts nothing once that commit is merged.
+- **No false failure on a merged PR.** Merging while the run started by Claude's own approval was still going left a red `pr-risk-gate` check on the merged commit. The gate now posts nothing once that commit is merged into the default branch.
 
 Upgrade: set the caller's pinned SHA to the release commit. The prompts changed, so expect one fresh AI rating per open PR. No setup, permission or secret changes. The gate job may now also reach `pypi.org`.
 

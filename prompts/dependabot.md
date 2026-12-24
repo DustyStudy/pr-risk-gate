@@ -4,7 +4,7 @@ New version numbers, commit SHAs and package hashes therefore come from Dependab
 
 The `verdict` is `CHANGES` if any of these is true:
 - a new version breaks a constraint, or a comment in the diff that states one, or a constraint is loosened against such a comment;
-- the bump is to a new major version (for a 0.x package, a new minor version), because the release notes need a person;
+- a version goes down, or the bump is to a new major version (for a 0.x package, a new minor version), because the release notes need a person;
 - a package, an environment marker or a platform-specific pin disappears, and the version change does not explain it;
 - a registry, index, repository owner or download URL changes, or a new package appears that the updated ones do not plausibly need;
 - the engine or language version the project supports changes;

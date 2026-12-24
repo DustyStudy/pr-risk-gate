@@ -606,8 +606,8 @@ class CliTests(unittest.TestCase):
         # Merged during the run Claude's own approval started: a failing check there would be false.
         code, _, calls = self.run_gate("[]", pr={**pull(state="closed"), "merged": True})
         self.assertEqual((code, len(calls)), (0, 1))
-        # Another commit was merged, or "merged" is not exactly true: still fails.
-        for pr in ({**pull(sha=OLD, state="closed"), "merged": True}, {**pull(state="closed"), "merged": "true"}):
+        # Another commit was merged, or into another branch, or "merged" is not exactly true: still fails.
+        for pr in ({**pull(state="closed", base="attacker"), "merged": True}, {**pull(sha=OLD, state="closed"), "merged": True}, {**pull(state="closed"), "merged": "true"}):
             code, _, calls = self.run_gate("[]", pr=pr)
             self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
 
@@ -758,6 +758,7 @@ class AiApprovesWorkflowTests(unittest.TestCase):
         names = [s.split("\n")[0] for s in steps]
         rest = steps[names.index("Resolve the PR's current base") + 1:]
         self.assertEqual(len(rest), 13)
+        self.assertIn("""[ "$head" = "$HEAD_SHA" ] && [ "$base_ref" = "$DEFAULT_BRANCH" ]; then\n""", "".join(steps))
         for step in rest:
             with self.subTest(step.split("\n")[0]):
                 # hit is unset when the cache step is skipped.

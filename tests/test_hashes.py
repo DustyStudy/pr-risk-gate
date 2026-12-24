@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -69,6 +70,10 @@ class RequirementsTests(unittest.TestCase):
             "included file": NEW + "-r other.txt\n",
             "weaker hash": NEW + "evil==1.0 --hash=md5:" + "a" * 32 + "\n",
             "option after the hashes": NEW.replace(C, C + " --config-settings=x=y"),
+            **{f"after the marker: {x[:14]}": NEW.replace("==0.23.1", f'==0.23.1 ; python_version > "3" {x}') for x in (
+                f"--hash sha256:{EVIL}", f"--has=sha256:{EVIL}", f"--hash=sha512:{EVIL * 2}", "--config-settings=a=b", "-r x")},
+            "option in the extras": NEW.replace("==0.23.1", "[x --pre]==0.23.1"),
+            "variable in the marker": NEW.replace("==0.23.1", "==0.23.1 ; ${X}"),
             # pip splits lines on this character, so the comment is over there.
             "line separator in a comment": NEW + "# via x\u2028evil==1.0\n",
             "vertical tab in a comment": NEW + "# via x\x0bevil==1.0\n",
@@ -101,6 +106,8 @@ class NpmTests(unittest.TestCase):
             "host with the registry as a prefix": lock(entries={"node_modules/semver": entry(resolved="https://registry.npmjs.org.evil.example/x")}),
             "another package under this name": lock(entries={"node_modules/lodash": entry(name="semver")}),
             "alias": lock(entries={"node_modules/lodash": {**entry(), "name": "semver"}}),
+            "link to a registry address": lock(entries={"node_modules/semver": entry(link=True)}),
+            "bundled": lock(entries={"node_modules/semver": entry(inBundle=True)}),
             "link": lock(entries={**good, "node_modules/b": {"resolved": "b", "link": True}}),
             "workspace": lock(entries={**good, "packages/b": {"version": "1.0.0"}}),
             "path in the name": lock(entries={"node_modules/../semver": entry()}),
@@ -115,7 +122,21 @@ class NpmTests(unittest.TestCase):
     def test_one_bad_file_spoils_the_rest(self):
         good = ("package-lock.json", lock(), lock(entries={"node_modules/semver": entry()}))
         self.assertIs(check(good, ("r.txt", OLD, NEW), ("README.md", "a", "b")), True)
-        self.assertIsNot(check(good, ("r.txt", OLD, NEW.replace(B, EVIL))), True)
+        others = {"wrong hash": NEW.replace(B, EVIL), "space form": f"evil==1.0 --hash sha256:{EVIL}\n",
+                  "short form": f"evil==1.0 --ha=md5:{EVIL}\n", "split option": f"evil==1.0 --\\\nhash=md5:{EVIL}\n",
+                  "split with backslashes on both lines": f"evil==1.0 --\\\n\\hash=md5:{EVIL}\n",
+                  "UTF-16": "".join(c + "\0" for c in f"evil==1.0 --hash=sha256:{EVIL}\n"),
+                  "coding comment": "# coding: utf-7\nevil==1.0 +AC0ALQ-hash\n"}
+        for name, text in others.items():
+            with self.subTest(name):
+                self.assertIsNot(check(good, ("dev.lock", "", text)), True)
+
+    def test_a_long_hostile_line_is_read_in_time(self):
+        start = time.monotonic()
+        for text in ("a" * 50000, "a==1 ;" + " a" * 50000, "a==1 ; " + "a" * 50000, "a==1" + " --hash=sha256:" + "a" * 50000,
+                     "\\" * 50000 + "x", "#" + "coding" * 10000):
+            self.assertIsNot(check(("r.txt", "", text + "\n--hash=")), True)
+        self.assertLess(time.monotonic() - start, 20)
 
 
 class CliTests(unittest.TestCase):
@@ -145,7 +166,7 @@ class CliTests(unittest.TestCase):
             git("config", "core.autocrlf", "false")
             first = commit({"r.txt": OLD.encode(), "logo.png": b"\xff\xfe"})
             second = commit({"r.txt": NEW.encode(), "logo.png": b"\xff\xff", "[r].md": b"x"})
-            third = commit({"r.txt": NEW.encode() + b"# \xff\n"})
+            third = commit({"r.lock": NEW.encode() + b"# \xff\n"})
             self.assertEqual(run(first, second), "true\n")
             self.assertEqual(run(second, second), "false\n")
             self.assertEqual(run(first, third), "false\n")
