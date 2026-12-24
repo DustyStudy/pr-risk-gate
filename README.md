@@ -57,7 +57,7 @@ Setup: give the App **Pull requests: read and write**, accept the new permission
 
 ### Dependabot PRs
 
-A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR and GitHub verified its signature on every commit, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `CHANGES` on a new major version, a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. One commit by anyone else puts the PR back on the ordinary prompt.
+A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR and GitHub verified its signature on every commit, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `CHANGES` on a new major version, a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. One commit by anyone else puts the PR back on the ordinary prompt. That includes GitHub's "Update branch" button: comment `@dependabot rebase` instead.
 
 This trusts Dependabot and the registry, not the new version's code, which nobody has read. Set a `cooldown` in `dependabot.yml` so a hijacked release has time to be found (security updates skip it), and require CI.
 
