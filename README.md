@@ -6,6 +6,10 @@ A merge gate that rates each pull request's risk and decides how much extra huma
 
 ![Pull requests drawn as parcels on a postal scale. Fixed rules and Claude each rate the risk, and the higher rating wins. Low risk needs no approvals, medium needs one and high needs two. Claude also has to pass the change, or the check fails. By default the gate only adds review, on top of GitHub's code owner rule.](docs/how-it-works.gif)
 
+The same walkthrough with narration (48 seconds):
+
+https://github.com/user-attachments/assets/5cd05a1f-fd76-4e4f-9e3a-13ead3f0433a
+
 | Risk tier | Approvals the gate requires | Typical change or additional requirement |
 |---|---:|---|
 | Low | 0 | Small changes such as a typo or lint fix |
