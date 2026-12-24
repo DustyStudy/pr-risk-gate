@@ -43,7 +43,7 @@ Claude does not approve, and the human count applies, when:
 - a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
 - Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
 
-The human count for low risk is 0, so on a low-risk PR the last two only withhold Claude's review: the check still passes.
+The human count for low risk is 0, so on a low-risk PR the last two only withhold Claude's review: the check still passes. The gate does not withdraw a review Claude already posted; at medium and high risk the check then fails until people approve.
 
 What you accept by turning it on:
 
