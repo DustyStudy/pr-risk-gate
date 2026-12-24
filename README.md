@@ -53,7 +53,13 @@ What you accept by turning it on:
 
 Setup: give the App **Pull requests: read and write**, accept the new permission on its installation, then set `ai_approves` in the caller. Without the permission the mint step fails and no check is posted.
 
-Not tested live yet: whether GitHub counts the App's review toward a ruleset's required approvals, and that the review event the App fires runs the gate once more and stops. An App's review is not a code-owner approval, so "Require review from Code Owners" still needs a person.
+**GitHub does not count the App's review toward a ruleset's required approvals.** On a live test (2026-12-24, the App with Contents read) a PR with the App's approval and every check green stayed at `REVIEW_REQUIRED`. So leave the native count at 0 and let the required `pr-risk-gate` check hold the merge. The review event the App fires runs the gate once more, and it stops there. An App's review is not a code-owner approval, so "Require review from Code Owners" still needs a person.
+
+### Dependabot PRs
+
+A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR and GitHub verified its signature on every commit, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `CHANGES` on a new major version, a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. One commit by anyone else puts the PR back on the ordinary prompt.
+
+This trusts Dependabot and the registry, not the new version's code, which nobody has read. Set a `cooldown` in `dependabot.yml` so a hijacked release has time to be found (security updates skip it), and require CI.
 
 ## Design
 
@@ -97,7 +103,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Workflows that run in the trusted context stay trusted.** Protect the default branch: changes to the trigger, the caller or the gate must go through reviewed merges.
 - **The CLI version is not part of the rating fingerprint.** After a change to the Claude Code pin alone, cached ratings are reused until the PR's next push.
 - **Rating re-rolls.** A marker-less failure as the newest App check forces a fresh AI rating. The deterministic floor still applies.
-- **Dependabot PRs.** It is not known whether a Dependabot run can read the App key. If it cannot, its check fails at the mint step, which is fail-closed. Verify this on a live run.
+- **Dependabot PRs.** GitHub documents that a `workflow_run` workflow can read secrets even when the run that triggered it could not, but this has not run live with a Dependabot PR. If the gate cannot read the App key, it fails at the mint step, which is fail-closed.
 - **An outsider can fail the check on a shared commit.** The trigger runs for fork PRs so that they get a failing check. Anyone can open a fork PR whose head is the same commit as an open same-repository PR; the gate then posts a failure on that commit, and the shared-commit rule keeps failing it while the fork PR is open. This blocks a merge but never allows one. Close the fork PR and re-run the gate.
 - **A re-run uses the gate version of the original run.** GitHub re-runs a workflow run at the commit it first ran on, so a writer who re-runs a gate run from before a pin upgrade gets the older gate's verdict on an unchanged head commit. Writers are trusted to start runs; a new push or review runs the current pin.
 - **Public repos need an Actions event policy for `pull_request_target`.** Since 2026-12-02 GitHub blocks that event on public repositories by default, so `pr-trigger` fails at startup and the gate never runs; a ruleset that requires the check then blocks every PR. Add a repository Actions policy (Settings, Actions, Policies) with a "Restrict events" rule that allows `pull_request_target` and every other event your workflows use, because the list is an allow-list.
@@ -111,6 +117,8 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 An opt-in approver, and fixes from a security review (2026-12-13).
 
 - **Claude can be the approver, if you opt in.** The new workflow input `ai_approves` (default `none`, no change) lets a PASS replace the human approvals up to a tier, and the App then posts an approving review. See [Claude as the approver](#claude-as-the-approver-opt-in).
+- **Dependabot PRs get their own prompt** (`prompts/dependabot.md`), with or without `ai_approves`, once the gate has checked that every commit is Dependabot's.
+- **A Claude call that fails is no longer cached, and its API error is in the job log.** Before, a bad key or an outage stuck to the commit until the next push, and the log showed only `CLI exit 1`.
 - **Code that CI or dev tooling runs rates high.** It sat outside `.github/` and rated low, so a small change could merge with no human. A new high rule covers `Makefile` and `*.mk`, `action.yml`/`action.yaml` in any directory (a local action), `.pre-commit-config.yaml`, `conftest.py`, `setup.py`, `setup.cfg`, `tox.ini`, `noxfile.py`, `build.rs`, the Gradle wrapper (`gradlew`, `gradle-wrapper.properties`), `.devcontainer/` and `.devcontainer.json`, `.vscode/tasks.json`, `.claude/`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf` and the lockfiles `uv.lock`, `bun.lock`, `bun.lockb` and `composer.lock`. A second high rule, `Script that a workflow runs`, is the list to extend with your own workflow scripts (Design).
 - **The cached rating is bound to the merge base.** The marker now holds `base`, the merge base the rated diff started from, and the cache is used only when it still matches. `gate.py rating-cache get` and `gate.py run` take a required `--merge-base`, which the gate workflow computes.
 - **Setup requires "Dismiss stale approvals" and code-owner review on `.github/workflows/`**, and says why: a PR that drops its review trigger stops review events from re-running the gate.

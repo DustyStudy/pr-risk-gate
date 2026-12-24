@@ -23,6 +23,8 @@ A trigger workflow in the target repo (`pull_request_target` and `pull_request_r
 11. Only the PR's default-branch target is rated. A PR whose base is another branch fails its check. The trigger uses `pull_request_target`, so the trigger file is the default branch's copy and a PR cannot change it for its own events. `pull_request_review` runs the PR's copy; a PR that edits its trigger there is caught by CODEOWNERS on `.github/workflows/` (README "Known limits").
 12. `ai_approves` (workflow input: `none`, `low`, `medium`, `high`; default `none`) is the only way the AI replaces a human approval. When the verdict is PASS and the final risk is at or below that tier, the required count is 0 and the App posts one APPROVE review on the head SHA. It never applies when a deterministic reason is a possible secret, when the latest approve, request-changes or dismissed review of a non-bot user with write access is CHANGES_REQUESTED or DISMISSED (on any commit; a failed permission lookup counts as write access), or when the App's own review of the head SHA was dismissed. Then `policy.approvals` applies as usual. The review is posted before the check, so a review that cannot be posted gives a failing check. The value comes from the caller on the default branch, so a PR cannot change it. The App token has `pull-requests: write` only when the value is not `none`.
 
+13. The Dependabot prompt applies only when `dependabot[bot]` (type Bot) opened the PR, and every commit up to the head SHA has `dependabot[bot]` as author, `web-flow` as committer and a signature GitHub reports as verified. The gate reads this from the API (`gate.py is-dependabot`); any lookup error means no. It changes the prompt only: rules, tiers and rule 12 are the same.
+
 ## Layout
 
 ```
@@ -31,6 +33,7 @@ README.md                            design, threat model, setup, known limits
 CODEOWNERS.example                   example only
 policy/policy.json                   rules, thresholds, approvals per risk
 prompts/risk.md                      AI rating prompt
+prompts/dependabot.md                added to it for Dependabot's own PRs (rule 13)
 scripts/risk.py                      deterministic risk (CLI + pure functions)
 scripts/gate.py                      approvals, App-only cache, shared-commit check, check run
 scripts/ai_rate.sh                   calls Claude once with a JSON schema, prints rating JSON
@@ -84,6 +87,8 @@ Env in: `DIFF_FILE`, `RISK_MODEL` (default `claude-sonnet-5-5`), `RISK_EFFORT` (
 - `$schema` is inline in the script, so `rater_digest` covers it: an object with exactly `risk` (`low`, `medium`, `high`), `verdict` (`PASS`, `CHANGES`) and `reason` (string), all required, `additionalProperties: false`. The CLI enforces it through an injected StructuredOutput tool call, so a clean reply takes 2 or 3 turns (both seen); `--max-turns 4` leaves at least one turn for a schema retry.
 - The rating is read only from `.structured_output`, and only when the CLI's output is exactly one JSON object whose `is_error` is exactly `false` and whose `subtype` is exactly `"success"`. Anything else -> high, "AI rating unavailable: no valid reply": a missing, `null`, array or string `structured_output`, `subtype` `error_max_structured_output_retries`, a missing `is_error`. `.result` is never parsed, even when it holds a valid rating.
 - jq then repeats the schema on `.structured_output` (the three keys and no other, the enums, `reason` a string) and rebuilds the object. A mismatch -> high, "AI rating unavailable: invalid rating".
+- `DEPENDABOT=true` appends `prompts/dependabot.md` to the prompt (rule 13). Unreadable or empty -> high, "no prompt".
+- When the CLI reports an error and a cost of 0, its error text goes to stderr as `{"api_error": ...}` (at most 300 characters). After a billed call it does not, because the text could quote the diff.
 - Prints exactly one JSON line `{"risk","verdict","reason"}`, where `verdict` is `PASS` or `CHANGES`. Every fallback prints `risk: high, verdict: CHANGES` with fixed text. Always exit 0, including when temp-dir cleanup fails. One summary line `{is_error, subtype, num_turns, total_cost_usd}` goes to stderr.
 - Cost: the diff is sent on every turn. A 60000-byte diff is about 34000 tokens (estimate: 0.56 tokens per byte, the densest of the four probe cases). At the rates the probe was billed (input $2, cache write $2.50, cache read $0.10, output $10 per million tokens) that is about $0.09 for the normal two requests and about $0.10 with retries, under the $0.25 budget. The budget can be reached if the prompt cache misses on every request of a retried call (four uncached requests, $0.27 or more) or the diff tokenises near one token per byte; the CLI then stops and the rating is high. One large diff was measured live: 57,090 bytes of plain-English docs cost $0.072 in 3 turns. Denser text can cost more.
 
@@ -101,7 +106,7 @@ Subcommands:
 
 1. `python3 scripts/gate.py rating-cache get --repo OWNER/REPO --pr N --sha SHA --app-id ID --merge-base SHA`
    - Lists check runs on SHA named `policy.check_name` whose `app.id` equals `--app-id`. Newest (highest id) wins.
-   - Reads the marker `<!-- pr-risk-gate-rating: {...} -->` from that run's `output.text`. The marker holds the rating plus `"pr": N`, `"base"` (the merge base the rated diff started from) and `"policy"` (`policy_id`: a short sha256 of the policy JSON with sorted keys plus `rater_digest`, the sha256 of `risk.py`, `ai_rate.sh` (which holds the rating schema) and `prompts/risk.md`).
+   - Reads the marker `<!-- pr-risk-gate-rating: {...} -->` from that run's `output.text`. The marker holds the rating plus `"pr": N`, `"base"` (the merge base the rated diff started from) and `"policy"` (`policy_id`: a short sha256 of the policy JSON with sorted keys plus `rater_digest`, the sha256 of `risk.py`, `ai_rate.sh` (which holds the rating schema), `prompts/risk.md` and `prompts/dependabot.md`). A run where the AI gave no answer (reason "AI rating unavailable" or "AI rating disabled") writes no marker, so a re-run asks again.
    - Prints the rating JSON (`{"deterministic","ai"}`, without `pr`, `base` and `policy`) only if the marker's `pr` equals `--pr`, its `base` equals `--merge-base` and its `policy` equals the current policy's `policy_id`, so a gate upgrade, or a base that moves under the PR, re-rates it. Otherwise prints nothing. Exit 0 except on argument errors.
 
 2. `python3 scripts/gate.py run --repo OWNER/REPO --pr N --head-sha SHA --app-id ID --base-ref BRANCH --merge-base SHA --policy POLICY.json --rating RATING.json`

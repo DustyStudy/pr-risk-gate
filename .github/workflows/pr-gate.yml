@@ -227,6 +227,17 @@ jobs:
           ln -s "$RUNNER_TEMP/claude-code/node_modules/.bin/claude" "$(npm prefix -g)/bin/claude"
           claude --version
 
+      # From the API, not the event: who opened the PR, and whether GitHub verified Dependabot's signature on each commit.
+      # Any failure means an ordinary PR.
+      - name: Is this Dependabot's own PR?
+        id: dependabot
+        if: steps.cache.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          result="$(python3 gate/scripts/gate.py is-dependabot --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA")"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
       # The Anthropic key (environment secret) exists in this step only. The script exits 0 on every path and
       # prints a high-risk fallback on any failure (or when there is no key).
       - name: AI risk (API key only here, no token, no tools)
@@ -234,6 +245,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DIFF_FILE: ${{ runner.temp }}/pr.diff
+          DEPENDABOT: ${{ steps.dependabot.outputs.result }}
           # No telemetry or update checks: the egress block above does not allow them.
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: |

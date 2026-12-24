@@ -25,6 +25,13 @@ diff_file="${DIFF_FILE:-}"
 # Read first: a failed $(cat) inside the claude arguments would not stop the call, only empty the prompt.
 prompt="$(cat "$here/../prompts/risk.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
 [[ "$prompt" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
+# Set by the gate (gate.py is-dependabot), never by the PR. Hashes and SHAs cannot be checked from a diff, so without
+# this the model refuses most routine bumps.
+if [ "${DEPENDABOT:-}" = "true" ]; then
+  extra="$(cat "$here/../prompts/dependabot.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
+  [[ "$extra" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
+  prompt+=$'\n\n'"$extra"
+fi
 
 work="$(mktemp -d)" || fallback "AI rating unavailable: no temp dir"
 # `|| true`: under `set -e` a failed cleanup would replace the exit status, and this script always exits 0.
@@ -43,6 +50,9 @@ timeout -k 10 "$limit" env -u GH_TOKEN claude -p "$prompt" --bare \
   --max-turns 4 --max-budget-usd "$budget" \
   --output-format json --json-schema "$schema" < "$diff_file" > "$work/out.json" || rc=$?
 jq -c '{is_error, subtype, num_turns, total_cost_usd}' "$work/out.json" >&2 2>/dev/null || true
+# Why the API refused the call (bad key, no credit). Only when nothing was billed: then the text is the API's, not the
+# model's, so it cannot quote the diff. -c keeps it one quoted line. For the log; never read as a rating.
+jq -c 'select(.is_error == true and .total_cost_usd == 0) | {api_error: (.result | tostring | .[0:300])}' "$work/out.json" >&2 2>/dev/null || true
 # A nonzero exit is never trusted, even if it left output behind. 124: timeout stopped the CLI.
 [ "$rc" -ne 124 ] || fallback "AI rating unavailable: CLI timed out after ${limit}s"
 [ "$rc" -eq 0 ] || fallback "AI rating unavailable: CLI exit $rc"

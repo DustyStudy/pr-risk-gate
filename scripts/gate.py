@@ -12,7 +12,10 @@ RANKS = ("low", "medium", "high")
 MARKER_RE = re.compile(r"<!-- pr-risk-gate-rating: (.*?) -->")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_POLICY = os.path.join(HERE, "..", "policy", "policy.json")
-RATER_FILES = ("risk.py", "ai_rate.sh", os.path.join("..", "prompts", "risk.md"))
+RATER_FILES = ("risk.py", "ai_rate.sh", os.path.join("..", "prompts", "risk.md"), os.path.join("..", "prompts", "dependabot.md"))
+# How ai_rate.sh starts the reason when it got no answer: a passing fault, so the rating is not cached.
+AI_NO_ANSWER = ("AI rating unavailable", "AI rating disabled")
+DEPENDABOT = "dependabot[bot]"
 TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 SECRET_REASON = "possible secret in "  # how risk.py starts the reason for a secret_patterns hit
@@ -205,7 +208,9 @@ def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, 
             "title": f"{final} risk: {len(approvers)}/{required} approvals",
             "summary": "\n".join(lines)[:TEXT_LIMIT],
             # Oversized rating: skip the cache marker (next run re-rates) rather than fail the POST.
-            "text": marker if len(marker) <= TEXT_LIMIT else "rating too large to cache",
+            # No answer from the AI: skip it too, so a re-run asks again.
+            "text": ("AI gave no rating, so it is not cached" if str(rating["ai"].get("reason")).startswith(AI_NO_ANSWER)
+                     else marker if len(marker) <= TEXT_LIMIT else "rating too large to cache"),
         },
     }
 
@@ -224,6 +229,23 @@ def parse_marker(text):
     except (ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def is_dependabot(pr, commits, head_sha):
+    """True only if Dependabot opened the PR and wrote every commit in it, each with a signature GitHub verified.
+
+    The signature matters: anyone can set Dependabot as a commit's author. GitHub signs what Dependabot commits
+    (committer web-flow), and does not sign a commit whose author was only claimed.
+    """
+    return (
+        (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
+        and (pr.get("head") or {}).get("sha") == head_sha
+        # The list is oldest first and stops at 250 commits, so a longer PR does not end on the head commit.
+        and bool(commits) and commits[-1].get("sha") == head_sha
+        and all((c.get("author") or {}).get("login") == DEPENDABOT
+                and (c.get("committer") or {}).get("login") == "web-flow"
+                and ((c.get("commit") or {}).get("verification") or {}).get("verified") is True for c in commits)
+    )
 
 
 def shared_commit_failure(open_prs, head_sha):
@@ -280,6 +302,19 @@ def cmd_cache_get(args):
     # Covers an unreadable policy, a gh error and a response of an unexpected shape.
     except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
         print(f"rating cache miss: {_cause(e)}", file=sys.stderr)
+    return 0
+
+
+def cmd_dependabot(args):
+    try:
+        pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
+        pages = gh_api(["--paginate", f"repos/{args.repo}/pulls/{args.pr}/commits?per_page=100"])
+        result = is_dependabot(pr, [c for p in pages for c in p], args.sha)
+    # Unknown -> an ordinary PR, which gets the stricter prompt.
+    except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
+        print(f"Dependabot lookup failed: {_cause(e)}", file=sys.stderr)
+        result = False
+    print("true" if result else "false")
     return 0
 
 
@@ -404,6 +439,12 @@ def main(argv=None):
     cache.add_argument("--merge-base", required=True, type=sha, help="merge base of the PR's base and head")
     cache.add_argument("--policy", default=DEFAULT_POLICY)
     cache.set_defaults(func=cmd_cache_get)
+
+    dependabot = sub.add_parser("is-dependabot")
+    dependabot.add_argument("--repo", required=True, type=repo)
+    dependabot.add_argument("--pr", required=True, type=int)
+    dependabot.add_argument("--sha", required=True, type=sha)
+    dependabot.set_defaults(func=cmd_dependabot)
 
     run = sub.add_parser("run")
     run.add_argument("--repo", required=True, type=repo)

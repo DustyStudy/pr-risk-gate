@@ -168,7 +168,7 @@ class PayloadTests(unittest.TestCase):
 
     def test_rater_digest_changes_with_each_rating_file(self):
         # ai_rate.sh holds the model flags, the JSON schema and the validation, so it must be one of them.
-        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "risk.md"})
+        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "risk.md", "dependabot.md"})
         with tempfile.TemporaryDirectory() as tmp:
             here = os.path.join(tmp, "scripts")
             os.makedirs(os.path.join(tmp, "prompts"))
@@ -217,6 +217,19 @@ class PayloadTests(unittest.TestCase):
         self.assertIn(key, r["ai"]["reason"])  # the caller's rating is not changed
         self.assertEqual(gate.redact("touches a.py, b.py; low risk", policy), "touches a.py, b.py; low risk")
 
+    def test_a_missing_ai_answer_is_not_cached(self):
+        for reason, cached in (("AI rating unavailable: CLI exit 1", False), ("AI rating disabled (no key)", False),
+                               ("diff too large to rate", True), ("adds a helper", True)):
+            r = rating("high", "high", "CHANGES")
+            r["ai"]["reason"] = reason
+            p = gate.build_check_payload(POLICY, 7, HEAD, r, set(), False, "high", 2, merge_base=BASE)
+            self.assertEqual(gate.parse_marker(p["output"]["text"]) is not None, cached, reason)
+            self.assertIn(reason, p["output"]["summary"])
+        with open(os.path.join(gate.HERE, "ai_rate.sh"), encoding="utf-8") as f:
+            script = f.read()
+        for prefix in gate.AI_NO_ANSWER:
+            self.assertIn(f'fallback "{prefix}', script)
+
     def test_parse_marker_rejects_bad_input(self):
         for text in (None, "", "no marker", "<!-- pr-risk-gate-rating: {oops -->",
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"bogus","verdict":"PASS"}} -->',
@@ -224,6 +237,36 @@ class PayloadTests(unittest.TestCase):
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"low"}} -->',
                      '<!-- pr-risk-gate-rating: {"deterministic":{"risk":"low"},"ai":{"risk":"low","verdict":null}} -->'):
             self.assertIsNone(gate.parse_marker(text))
+
+
+def bot_commit(sha=HEAD, author="dependabot[bot]", committer="web-flow", verified=True):
+    return {"sha": sha, "author": {"login": author}, "committer": {"login": committer},
+            "commit": {"verification": {"verified": verified}}}
+
+
+BOT_PR = {**pull(), "user": {"login": "dependabot[bot]", "type": "Bot"}}
+
+
+class DependabotTests(unittest.TestCase):
+    def test_only_dependabots_own_verified_commits(self):
+        self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], HEAD))
+        cases = {
+            "opened by a person": (pull(), [bot_commit()]),
+            "a person named like the bot": ({**BOT_PR, "user": {"login": "dependabot[bot]", "type": "User"}}, [bot_commit()]),
+            "a person pushed on top": (BOT_PR, [bot_commit(OLD), bot_commit(author="alice")]),
+            "a person pushed below": (BOT_PR, [bot_commit(OLD, author="alice"), bot_commit()]),
+            "claimed author, unsigned": (BOT_PR, [bot_commit(verified=False)]),
+            "claimed author, signed by a person": (BOT_PR, [bot_commit(committer="alice")]),
+            "truthy, not true": (BOT_PR, [bot_commit(verified="yes")]),
+            "no verification": (BOT_PR, [{**bot_commit(), "commit": {}}]),
+            "no author": (BOT_PR, [{**bot_commit(), "author": None}]),
+            "no commits": (BOT_PR, []),
+            "list stops before the head": (BOT_PR, [bot_commit(OLD)]),
+            "head moved": ({**BOT_PR, "head": {"sha": OLD}}, [bot_commit()]),
+        }
+        for name, (pr, commits) in cases.items():
+            with self.subTest(name):
+                self.assertFalse(gate.is_dependabot(pr, commits, HEAD))
 
 
 class CliTests(unittest.TestCase):
@@ -539,6 +582,16 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(api.call_args.args[0][:3], ["-X", "POST", "repos/o/r/check-runs"])
                 body = json.loads(api.call_args.kwargs["body"])
                 self.assertEqual((body["name"], body["head_sha"], body["conclusion"]), (name, HEAD, "failure"))
+
+    def test_is_dependabot_command_reads_every_page_and_defaults_to_false(self):
+        argv = ["is-dependabot", "--repo", "o/r", "--pr", "7", "--sha", HEAD]
+        pages = json.dumps([bot_commit(OLD)]) + json.dumps([bot_commit()])
+        self.assertEqual(self.run_main(argv, [json.dumps(BOT_PR), pages])[:2], (0, "true\n"))
+        mixed = json.dumps([bot_commit(OLD, author="alice")]) + json.dumps([bot_commit()])
+        for outputs in ([json.dumps(BOT_PR), mixed], [json.dumps(BOT_PR), "not json"], [json.dumps(BOT_PR), '{"message":"x"}'],
+                        ["", ""]):
+            with self.subTest(outputs=outputs):
+                self.assertEqual(self.run_main(argv, list(outputs))[:2], (0, "false\n"))
 
     def test_cache_get_newest_run_wins_and_misses_are_silent(self):
         argv = ["rating-cache", "get", "--repo", "o/r", "--sha", HEAD, "--pr", "7", "--policy", self.policy,
