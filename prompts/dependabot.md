@@ -1,4 +1,4 @@
-Context from the gate, not from the diff: Dependabot opened this pull request, and GitHub verified Dependabot's signature on every commit in it. Nobody else has edited the diff.
+Context from the gate, not from the diff: Dependabot opened this pull request, and GitHub verified Dependabot's signature on every commit in it, apart from merges of the default branch that the gate checked and that change nothing of their own. Nobody else has edited the diff.
 
 New version numbers, commit SHAs and package hashes therefore come from Dependabot. You cannot check them from the diff, and that alone is not a reason for `CHANGES`. A dependency change stays `high` risk. Everything else above still applies.
 

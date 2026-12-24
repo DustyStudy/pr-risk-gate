@@ -169,13 +169,25 @@ class AiRateTests(unittest.TestCase):
                 self.assertIn(prompts["risk"], args)
                 self.assertEqual(prompts["dependabot"] in args, extra)
 
+    def test_hashes_prompt_is_added_only_for_exactly_true_and_not_for_dependabot(self):
+        prompts = {}
+        for name in ("dependabot", "hashes"):
+            with open(os.path.join(ROOT, "prompts", name + ".md"), encoding="utf-8") as f:
+                prompts[name] = f.read().rstrip("\n")
+        for hashes, bot, extra in (("true", "", "hashes"), ("TRUE", "", None), ("false", "", None), ("true", "true", "dependabot")):
+            with self.subTest(hashes=hashes, bot=bot):
+                self.assertEqual(self.rate(envelope(OK), extra={"HASHES_VERIFIED": hashes, "DEPENDABOT": bot}), OK)
+                args = "\n".join(self.args())
+                self.assertEqual([n for n in prompts if prompts[n] in args], [extra] if extra else [])
+
     def test_missing_dependabot_prompt_fails_closed(self):
         tree = os.path.join(self.dir.name, "tree")
         os.makedirs(os.path.join(tree, "scripts"))
         os.mkdir(os.path.join(tree, "prompts"))
         script = shutil.copy(SCRIPT, os.path.join(tree, "scripts", "ai_rate.sh"))
         shutil.copy(os.path.join(ROOT, "prompts", "risk.md"), os.path.join(tree, "prompts", "risk.md"))
-        self.assertFallback(self.rate(envelope(OK), script=script, extra={"DEPENDABOT": "true"}), "no prompt")
+        for name in ("DEPENDABOT", "HASHES_VERIFIED"):
+            self.assertFallback(self.rate(envelope(OK), script=script, extra={name: "true"}), "no prompt")
         self.assertFalse(os.path.exists(os.path.join(self.dir.name, "args")))
 
     def test_api_error_is_logged_only_when_nothing_was_billed(self):

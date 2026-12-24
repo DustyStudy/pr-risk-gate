@@ -12,7 +12,8 @@ RANKS = ("low", "medium", "high")
 MARKER_RE = re.compile(r"<!-- pr-risk-gate-rating: (.*?) -->")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_POLICY = os.path.join(HERE, "..", "policy", "policy.json")
-RATER_FILES = ("risk.py", "ai_rate.sh", os.path.join("..", "prompts", "risk.md"), os.path.join("..", "prompts", "dependabot.md"))
+RATER_FILES = ("risk.py", "ai_rate.sh", "hashes.py",
+               *(os.path.join("..", "prompts", f) for f in ("risk.md", "dependabot.md", "hashes.md")))
 # How ai_rate.sh starts the reason when it got no answer: a passing fault, so the rating is not cached.
 AI_NO_ANSWER = ("AI rating unavailable", "AI rating disabled")
 DEPENDABOT = "dependabot[bot]"
@@ -231,24 +232,39 @@ def parse_marker(text):
     return None
 
 
-def is_dependabot(pr, commits, activity, head_sha):
+def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: False):
     """True only if Dependabot opened the PR, and wrote and pushed every commit in it, each with a verified signature.
+
+    A merge on top of one of these commits is skipped, whoever pushed it, when adds_nothing(commit) proves that it only
+    brings in the default branch ("Update branch").
 
     The signature is not enough: a squash merge of a Dependabot PR into another branch gives a commit that GitHub
     signs with Dependabot as its author, whoever edited the PR before. The activity log names who really pushed.
     """
     shas = {c.get("sha") for c in commits}
+    merges = {c["sha"]: c["parents"][0]["sha"] for c in commits
+              if len(c.get("parents") or []) == 2 and c["parents"][0]["sha"] in shas and adds_nothing(c)}
+    own = [c for c in commits if c.get("sha") not in merges]
+    tip = head_sha  # the newest commit that is not such a merge: Dependabot itself must have pushed it
+    while tip in merges:
+        tip = merges[tip]
     return (
-        head_pushers(activity, head_sha) == {DEPENDABOT}
-        and all((a.get("actor") or {}).get("login") == DEPENDABOT for a in activity if a.get("after") in shas)
+        head_pushers(activity, tip) == {DEPENDABOT}
+        and all((a.get("actor") or {}).get("login") == DEPENDABOT for a in activity
+                if a.get("after") in shas and a.get("after") not in merges)
         and (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
         and (pr.get("head") or {}).get("sha") == head_sha
         # The list is oldest first and stops at 250 commits, so a longer PR does not end on the head commit.
         and bool(commits) and commits[-1].get("sha") == head_sha
         and all((c.get("author") or {}).get("login") == DEPENDABOT
                 and (c.get("committer") or {}).get("login") == "web-flow"
-                and ((c.get("commit") or {}).get("verification") or {}).get("verified") is True for c in commits)
+                and ((c.get("commit") or {}).get("verification") or {}).get("verified") is True for c in own)
     )
+
+
+def already_merged(pr, head_sha):
+    """True if this commit is what was merged: there is nothing left to gate, and a failing check would be false."""
+    return pr.get("merged") is True and (pr.get("head") or {}).get("sha") == head_sha
 
 
 def shared_commit_failure(open_prs, head_sha):
@@ -284,6 +300,21 @@ def gh_api(args, body=None):
     return pages
 
 
+def merge_adds_nothing(repo_dir, commit, base_sha):
+    """True if commit merges a default-branch commit and its files are exactly what git makes of that merge.
+
+    A conflict, an edit made in the merge, or a second parent that is not on the default branch -> False.
+    """
+    def git(*args):
+        return subprocess.run(["git", "-C", repo_dir, *args], check=False, capture_output=True, text=True, encoding="utf-8")
+
+    ours, theirs = (p["sha"] for p in commit["parents"])
+    if git("merge-base", "--is-ancestor", theirs, base_sha).returncode != 0:
+        return False
+    merged, actual = git("merge-tree", "--write-tree", ours, theirs), git("rev-parse", "--verify", commit["sha"] + "^{tree}")
+    return merged.returncode == 0 and actual.returncode == 0 and merged.stdout == actual.stdout != ""
+
+
 def load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -314,7 +345,8 @@ def cmd_dependabot(args):
         pages = gh_api(["--paginate", f"repos/{args.repo}/pulls/{args.pr}/commits?per_page=100"])
         ref = quote(f"refs/heads/{pr['head']['ref']}", safe="")
         activity = gh_api(["--paginate", f"repos/{args.repo}/activity?ref={ref}&per_page=100"])
-        result = is_dependabot(pr, [c for p in pages for c in p], [a for p in activity for a in p], args.sha)
+        result = is_dependabot(pr, [c for p in pages for c in p], [a for p in activity for a in p], args.sha,
+                               lambda commit: merge_adds_nothing(args.repo_dir, commit, args.base_sha))
     # Unknown -> an ordinary PR, which gets the stricter prompt.
     except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
         print(f"Dependabot lookup failed: {_cause(e)}", file=sys.stderr)
@@ -330,6 +362,9 @@ def cmd_run(args):
         check_name = DEFAULT_CHECK_NAME
     try:
         pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
+        if already_merged(pr, args.head_sha):
+            print("the PR is already merged: no check posted")
+            return 0
         if pr.get("state") != "open" or (pr.get("head") or {}).get("sha") != args.head_sha:
             raise GateFailure("PR moved or closed")
         author = pr["user"]["login"]
@@ -449,6 +484,8 @@ def main(argv=None):
     dependabot.add_argument("--repo", required=True, type=repo)
     dependabot.add_argument("--pr", required=True, type=int)
     dependabot.add_argument("--sha", required=True, type=sha)
+    dependabot.add_argument("--base-sha", required=True, type=sha, help="the PR's base commit, on the default branch")
+    dependabot.add_argument("--repo-dir", required=True, help="checkout with both commits; its files are not run")
     dependabot.set_defaults(func=cmd_dependabot)
 
     run = sub.add_parser("run")

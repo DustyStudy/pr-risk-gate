@@ -64,13 +64,15 @@ jobs:
         # api.anthropic.com: the AI rating call (claude).
         # api.github.com: the App token, the PR lookups and the check run (gh, gate.py).
         # github.com: both checkouts (git).
-        # registry.npmjs.org: the Claude Code install (npm and its install.cjs).
+        # pypi.org: package hashes (hashes.py).
+        # registry.npmjs.org: the Claude Code install (npm and its install.cjs), and package hashes (hashes.py).
         with:
           egress-policy: block
           allowed-endpoints: >
             api.anthropic.com:443
             api.github.com:443
             github.com:443
+            pypi.org:443
             registry.npmjs.org:443
 
       # Only same-repository PRs are rated (SPEC rule 6). A fork run, or a run with no PR,
@@ -143,6 +145,12 @@ jobs:
           head="$(jq -r '.head.sha' <<<"$pr")"
           base_ref="$(jq -r '.base.ref' <<<"$pr")"
           base_sha="$(jq -r '.base.sha' <<<"$pr")"
+          # Merged while this run was starting: nothing left to gate, and a failing check would be false.
+          if [ "$(jq -r '.merged' <<<"$pr")" = "true" ] && [ "$head" = "$HEAD_SHA" ]; then
+            echo "::notice::pr-risk-gate: the PR is already merged"
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$state" != "open" ] || [ "$head" != "$HEAD_SHA" ]; then
             echo "::error::pr-risk-gate: the PR moved or closed"
             exit 1
@@ -159,6 +167,7 @@ jobs:
 
       # After the base lookup, so the full fetch already holds the base commit it returned.
       - name: Checkout target at the PR head (data only, never executed)
+        if: ${{ steps.pr.outputs.merged != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
@@ -170,6 +179,7 @@ jobs:
       # moves under the PR re-rates it. No merge base fails the job, as risk.py would.
       - name: Find the merge base
         id: mb
+        if: ${{ steps.pr.outputs.merged != 'true' }}
         env:
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
@@ -181,7 +191,7 @@ jobs:
       # means a fresh rating.
       - name: Read cached rating
         id: cache
-        if: env.PR_NUMBER != ''
+        if: ${{ steps.pr.outputs.merged != 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
@@ -191,10 +201,12 @@ jobs:
             > "$RUNNER_TEMP/cached.json" \
             && [ -s "$RUNNER_TEMP/cached.json" ]; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Deterministic risk (no token, no key)
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit == 'false'
         working-directory: target
         env:
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
@@ -205,7 +217,7 @@ jobs:
 
       # Same flags as risk.py, so the PR's .gitattributes, .gitmodules or diff drivers cannot hide the content.
       - name: Write the diff (no token, no key)
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit == 'false'
         env:
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
@@ -214,7 +226,7 @@ jobs:
 
       # Outside the workspace, so no file from the PR can act as npm config. No install scripts.
       - name: Install Claude Code
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit == 'false'
         working-directory: ${{ runner.temp }}
         # npm ci from the gate's hash-pinned lockfile (.github/claude-code), without lifecycle scripts, then run only
         # the package's own installer that fetches the native binary. Other packages' install scripts stay blocked.
@@ -231,21 +243,35 @@ jobs:
       # A failed lookup means an ordinary PR.
       - name: Is this Dependabot's own PR?
         id: dependabot
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit == 'false'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
-          result="$(python3 gate/scripts/gate.py is-dependabot --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA")"
+          result="$(python3 gate/scripts/gate.py is-dependabot --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" \
+            --base-sha "$BASE_SHA" --repo-dir target)"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
+      # Asks PyPI and npm about the releases the PR adds. Their names come from the PR, so this step has no secret.
+      # A failed lookup or a timeout means not verified.
+      - name: Are the new package hashes published? (no token, no key)
+        id: hashes
+        if: steps.cache.outputs.hit == 'false'
+        env:
+          MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
+        run: |
+          result="$(timeout -k 5 120 python3 gate/scripts/hashes.py --repo-dir target --base "$MERGE_BASE" --head "$HEAD_SHA")" || result=false
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
       # The Anthropic key (environment secret) exists in this step only. The script exits 0 on every path and
       # prints a high-risk fallback on any failure (or when there is no key).
       - name: AI risk (API key only here, no token, no tools)
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit == 'false'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DIFF_FILE: ${{ runner.temp }}/pr.diff
           DEPENDABOT: ${{ steps.dependabot.outputs.result }}
+          HASHES_VERIFIED: ${{ steps.hashes.outputs.result }}
           # No telemetry or update checks: the egress block above does not allow them.
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: |
@@ -253,7 +279,7 @@ jobs:
 
       # jq parses both files, so model output is never spliced in as text. Empty or bad JSON fails the job.
       - name: Combine rating
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit == 'false'
         run: |
           jq -n --slurpfile d "$RUNNER_TEMP/deterministic.json" --slurpfile a "$RUNNER_TEMP/ai.json" \
             '{deterministic: ($d[0] // error("no deterministic rating")), ai: ($a[0] // error("no AI rating"))}' \
@@ -268,6 +294,7 @@ jobs:
       # A failing verdict exits 1 too; `posted` tells the last step that this verdict must stand.
       - name: Count approvals and post the check
         id: verdict
+        if: ${{ steps.pr.outputs.merged != 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MERGE_BASE: ${{ steps.mb.outputs.merge_base }}

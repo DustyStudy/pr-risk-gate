@@ -31,6 +31,11 @@ if [ "${DEPENDABOT:-}" = "true" ]; then
   extra="$(cat "$here/../prompts/dependabot.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
   [[ "$extra" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
   prompt+=$'\n\n'"$extra"
+# Set by the gate (hashes.py) when PyPI and npm publish every package hash the PR adds.
+elif [ "${HASHES_VERIFIED:-}" = "true" ]; then
+  extra="$(cat "$here/../prompts/hashes.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
+  [[ "$extra" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
+  prompt+=$'\n\n'"$extra"
 fi
 
 work="$(mktemp -d)" || fallback "AI rating unavailable: no temp dir"
