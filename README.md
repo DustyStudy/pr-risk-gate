@@ -4,9 +4,7 @@
 
 A merge gate that rates each pull request's risk and decides how much extra human review it needs. It can only add review requirements, never remove one. An opt-in setting, `ai_approves`, changes that: Claude's PASS then replaces the human approvals up to a tier you choose ([Claude as the approver](#claude-as-the-approver-opt-in)). The rest of this README describes the default, with the setting off.
 
-![Pull requests drawn as parcels on a postal scale. Fixed rules and Claude each rate the risk, and the higher rating wins. Low risk needs no approvals, medium needs one and high needs two. Claude also has to pass the change, or the check fails. By default the gate only adds review, on top of GitHub's code owner rule.](docs/how-it-works.gif)
-
-The same walkthrough with narration (48 seconds):
+How it works, in 48 seconds (narrated, with captions):
 
 https://github.com/user-attachments/assets/5cd05a1f-fd76-4e4f-9e3a-13ead3f0433a
 
