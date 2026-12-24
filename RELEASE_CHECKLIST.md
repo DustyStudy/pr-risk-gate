@@ -1,3 +1,19 @@
+# Release checklist: v1.4.0 (minor)
+
+From `main` at `9041322` (squash of PR 42). Ships the opt-in Claude approver, the Dependabot prompt, and the fixes merged since v1.3.2 (README "Changes in v1.4.0"). `ai_approves` defaults to `none`, which keeps the v1.3.2 approval rules and token permissions.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | PASS | 127 unit tests pass or skip on Windows 11 (2 skipped); CI (lint, tests, gitleaks, zizmor, Trivy, CodeQL) green on PR 42 at `421e73f` |
+| 2 | Claude's PASS replaces the human approvals up to `ai_approves`, and the App posts one review per commit | PASS (live) | Fixture PRs 77, 78, 79 at `350e5f4` |
+| 3 | A `CHANGES` verdict blocks whoever approves | PASS (live) | Fixture PR 80 at `350e5f4` |
+| 4 | Dependabot PRs: secrets readable, PR recognized, prompt applied | PASS (live) | Fixture PR 82 at `714c69b`; `git diff 714c69b 9041322` touches README.md only |
+| 5 | A routine Dependabot bump is approved live | OPEN | Offline only: 6 of 6 routine bumps passed |
+| 6 | Security review | PASS | Two independent review rounds and one Codex review (gpt-6-sol). Important findings fixed: an author dismissing a request for changes, an objector missed by the association filter, a squash-merged commit passing as Dependabot's. Codex: nothing Important, one README wording fix |
+| 7 | v1.4.0 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of the release PR; the fixture's caller moves from `714c69b` to it |
+
+Rows 12 and 13 of the v1.3.0 checklist stay OPEN, except the Dependabot PR (row 4 here). R1 now reaches every tier the owner sets in `ai_approves`.
+
 # Release checklist: v1.3.2 (patch)
 
 Patch release for residual risk R3, from `main` at `179e838` (squash of PR 29). Only `gate.py` (display and cache marker) and its test change; the rater files and the policy are unchanged, so `policy_id` and cached ratings are unchanged. Released with the owner's go on 2026-12-04.
