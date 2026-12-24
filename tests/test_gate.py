@@ -249,7 +249,16 @@ BOT_PR = {**pull(), "user": {"login": "dependabot[bot]", "type": "Bot"}}
 
 class DependabotTests(unittest.TestCase):
     def test_only_dependabots_own_verified_commits(self):
-        self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], HEAD))
+        bot = "dependabot[bot]"
+        self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], [push(bot), push(bot, OLD)], HEAD))
+        # A push that a later force push removed from the PR does not matter.
+        self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit()], [push(bot), push("alice", BASE)], HEAD))
+        # Commits that all look like Dependabot's, as after a squash merge of an edited Dependabot PR into this branch.
+        pushes = {"by a person": [push("mallory"), push(bot, OLD)], "below the head, by a person": [push(bot), push("mallory", OLD)],
+                  "of the head unknown": [push(bot, OLD)], "without an actor": [{"after": HEAD}], "none": []}
+        for name, activity in pushes.items():
+            with self.subTest(push=name):
+                self.assertFalse(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], activity, HEAD))
         cases = {
             "opened by a person": (pull(), [bot_commit()]),
             "a person named like the bot": ({**BOT_PR, "user": {"login": "dependabot[bot]", "type": "User"}}, [bot_commit()]),
@@ -266,7 +275,7 @@ class DependabotTests(unittest.TestCase):
         }
         for name, (pr, commits) in cases.items():
             with self.subTest(name):
-                self.assertFalse(gate.is_dependabot(pr, commits, HEAD))
+                self.assertFalse(gate.is_dependabot(pr, commits, [push(bot), push(bot, OLD)], HEAD))
 
 
 class CliTests(unittest.TestCase):
@@ -586,10 +595,12 @@ class CliTests(unittest.TestCase):
     def test_is_dependabot_command_reads_every_page_and_defaults_to_false(self):
         argv = ["is-dependabot", "--repo", "o/r", "--pr", "7", "--sha", HEAD]
         pages = json.dumps([bot_commit(OLD)]) + json.dumps([bot_commit()])
-        self.assertEqual(self.run_main(argv, [json.dumps(BOT_PR), pages])[:2], (0, "true\n"))
+        pushed = json.dumps([push("dependabot[bot]")])
+        self.assertEqual(self.run_main(argv, [json.dumps(BOT_PR), pages, pushed])[:2], (0, "true\n"))
         mixed = json.dumps([bot_commit(OLD, author="alice")]) + json.dumps([bot_commit()])
-        for outputs in ([json.dumps(BOT_PR), mixed], [json.dumps(BOT_PR), "not json"], [json.dumps(BOT_PR), '{"message":"x"}'],
-                        ["", ""]):
+        for outputs in ([json.dumps(BOT_PR), mixed, pushed], [json.dumps(BOT_PR), "not json"],
+                        [json.dumps(BOT_PR), '{"message":"x"}', pushed], ["", ""],
+                        [json.dumps(BOT_PR), pages, json.dumps([push("mallory")])], [json.dumps(BOT_PR), pages, "not json"]):
             with self.subTest(outputs=outputs):
                 self.assertEqual(self.run_main(argv, list(outputs))[:2], (0, "false\n"))
 
@@ -657,6 +668,7 @@ class AiApprovesWorkflowTests(unittest.TestCase):
         self.assertIn("        type: string\n        default: none\n", workflow)
         self.assertIn("permission-pull-requests: ${{ inputs.ai_approves != 'none' && 'write' || 'read' }}", workflow)
         self.assertIn('--ai-approves "$AI_APPROVES" --app-slug "$APP_SLUG"', workflow)
+        self.assertIn("          DEPENDABOT: ${{ steps.dependabot.outputs.result }}\n", workflow)
 
 
 class EgressTests(unittest.TestCase):

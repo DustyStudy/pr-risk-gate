@@ -231,14 +231,17 @@ def parse_marker(text):
     return None
 
 
-def is_dependabot(pr, commits, head_sha):
-    """True only if Dependabot opened the PR and wrote every commit in it, each with a signature GitHub verified.
+def is_dependabot(pr, commits, activity, head_sha):
+    """True only if Dependabot opened the PR, and wrote and pushed every commit in it, each with a verified signature.
 
-    The signature matters: anyone can set Dependabot as a commit's author. GitHub signs what Dependabot commits
-    (committer web-flow), and does not sign a commit whose author was only claimed.
+    The signature is not enough: a squash merge of a Dependabot PR into another branch gives a commit that GitHub
+    signs with Dependabot as its author, whoever edited the PR before. The activity log names who really pushed.
     """
+    shas = {c.get("sha") for c in commits}
     return (
-        (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
+        head_pushers(activity, head_sha) == {DEPENDABOT}
+        and all((a.get("actor") or {}).get("login") == DEPENDABOT for a in activity if a.get("after") in shas)
+        and (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
         and (pr.get("head") or {}).get("sha") == head_sha
         # The list is oldest first and stops at 250 commits, so a longer PR does not end on the head commit.
         and bool(commits) and commits[-1].get("sha") == head_sha
@@ -309,7 +312,9 @@ def cmd_dependabot(args):
     try:
         pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
         pages = gh_api(["--paginate", f"repos/{args.repo}/pulls/{args.pr}/commits?per_page=100"])
-        result = is_dependabot(pr, [c for p in pages for c in p], args.sha)
+        ref = quote(f"refs/heads/{pr['head']['ref']}", safe="")
+        activity = gh_api(["--paginate", f"repos/{args.repo}/activity?ref={ref}&per_page=100"])
+        result = is_dependabot(pr, [c for p in pages for c in p], [a for p in activity for a in p], args.sha)
     # Unknown -> an ordinary PR, which gets the stricter prompt.
     except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
         print(f"Dependabot lookup failed: {_cause(e)}", file=sys.stderr)

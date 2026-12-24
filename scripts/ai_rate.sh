@@ -61,6 +61,7 @@ jq -c 'select(.is_error == true and .total_cost_usd == 0) | {api_error: (.result
 # The free-text .result is never parsed, and malformed JSON is never repaired.
 reply="$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and .is_error == false and .subtype == "success") | .structured_output | select(type == "object")' "$work/out.json" 2>/dev/null)" \
   || fallback "AI rating unavailable: no valid reply"
-# jq rebuilds the object, so only the three validated fields reach stdout, on one line.
-jq -ce 'select(keys == ["reason", "risk", "verdict"] and (.risk | IN("low", "medium", "high")) and (.verdict | IN("PASS", "CHANGES")) and (.reason | type == "string")) | {risk, verdict, reason}' <<<"$reply" \
+# jq rebuilds the object, so only the three validated fields reach stdout, on one line. A model reason must not start
+# like a fallback's: gate.py does not cache those, so a PR could be re-rated until it passed.
+jq -ce 'select(keys == ["reason", "risk", "verdict"] and (.risk | IN("low", "medium", "high")) and (.verdict | IN("PASS", "CHANGES")) and (.reason | type == "string")) | {risk, verdict, reason: (.reason | sub("^AI rating"; "The AI rating"))}' <<<"$reply" \
   || fallback "AI rating unavailable: invalid rating"

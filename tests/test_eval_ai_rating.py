@@ -362,8 +362,12 @@ class RealScriptTests(unittest.TestCase):
                 self.assertEqual(got["status"], ev.NOT_SCORED, got)
                 self.assertIn("AI rating unavailable", got["why"])
 
-    def test_reply_that_copies_a_fallback_reason_is_not_scored(self):
+    def test_reply_that_copies_a_fallback_reason_is_scored_as_the_models(self):
+        # ai_rate.sh rewrites such a reason, so it cannot be taken for the script's own fallback.
         got = self.rate({"risk": "high", "verdict": "CHANGES", "reason": "AI rating unavailable: CLI exit 1"})
+        self.assertEqual((got["status"], got["ai"]["reason"]), (ev.SCORED, "The AI rating unavailable: CLI exit 1"), got)
+        # The size-cap reason is not rewritten, so a copy of it stays ambiguous and is not scored.
+        got = self.rate({"risk": "high", "verdict": "CHANGES", "reason": "diff too large to rate"})
         self.assertEqual(got["status"], ev.NOT_SCORED, got)
         self.assertIn("copies", got["why"])
 

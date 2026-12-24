@@ -187,6 +187,10 @@ class AiRateTests(unittest.TestCase):
         self.rate(envelope(result="quotes the diff", is_error=True, total_cost_usd=0.01), rc=1)
         self.assertNotIn("quotes the diff", self.stderr)
 
+    def test_a_model_reason_cannot_pass_for_a_fallback(self):
+        r = self.rate(envelope({"risk": "high", "verdict": "CHANGES", "reason": "AI rating unavailable: x"}))
+        self.assertEqual(r, {"risk": "high", "verdict": "CHANGES", "reason": "The AI rating unavailable: x"})
+
     def test_size_cap_is_inclusive(self):
         with open(self.diff, "wb") as f:
             f.write(b"x" * 60000)

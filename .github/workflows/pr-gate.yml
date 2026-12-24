@@ -227,8 +227,8 @@ jobs:
           ln -s "$RUNNER_TEMP/claude-code/node_modules/.bin/claude" "$(npm prefix -g)/bin/claude"
           claude --version
 
-      # From the API, not the event: who opened the PR, and whether GitHub verified Dependabot's signature on each commit.
-      # Any failure means an ordinary PR.
+      # From the API, not the event: who opened the PR, and who wrote, signed and pushed each commit.
+      # A failed lookup means an ordinary PR.
       - name: Is this Dependabot's own PR?
         id: dependabot
         if: steps.cache.outputs.hit != 'true'
