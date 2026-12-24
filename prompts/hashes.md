@@ -1,4 +1,4 @@
-Context from the gate, not from the diff: the gate looked up the hashes that this diff adds as `--hash=sha256:` in pip requirements files and as `integrity` in npm lock files (`package-lock.json`, `npm-shrinkwrap.json`). PyPI or npm publishes each one for exactly the package and version it is pinned to, and none of those files is withdrawn.
+Context from the gate, not from the diff: the gate looked up the hashes that this diff adds as `--hash=sha256:` in pip requirements files and as `integrity` in npm lock files (`package-lock.json`, `npm-shrinkwrap.json`). PyPI or npm publishes each one for exactly the package and version it is pinned to, and PyPI has not marked any of those files as withdrawn.
 
 So being unable to check those hashes from the diff is not a reason for `CHANGES`. It shows that the hashes are genuine, not that a release is safe. Hashes in other files, commit SHAs and container digests were not checked. A dependency change stays `high` risk. Everything else above still applies.
 
