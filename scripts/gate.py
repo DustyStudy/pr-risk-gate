@@ -75,6 +75,15 @@ def with_write_access(logins, permission_of):
     return ok
 
 
+def may_write(login, permission_of):
+    """False only when the lookup says login has no write access. A failed lookup -> True, so an objection holds."""
+    try:
+        return permission_of(login) in WRITE_PERMISSIONS
+    except (*GH_ERRORS, LookupError, TypeError) as e:
+        print(f"permission lookup failed for {login}: {_cause(e)}", file=sys.stderr)
+        return True
+
+
 def ai_verdict(rating):
     """PASS only for the exact string; missing or any other value -> CHANGES (fail closed)."""
     return "PASS" if rating["ai"].get("verdict") == "PASS" else "CHANGES"
@@ -90,21 +99,25 @@ def ai_covers(rating, final, ai_approves):
             and not any(str(r).startswith(SECRET_REASON) for r in rating["deterministic"].get("reasons") or []))
 
 
-def ai_objection(reviews, head_sha, app_login):
-    """Why a human's review stops Claude from approving, else None."""
+def ai_dismissed(reviews, head_sha, app_login):
+    """True when the App's own review of head_sha was dismissed: it must not approve that commit again."""
+    return any((r.get("user") or {}).get("login") == app_login and r.get("commit_id") == head_sha
+               and r.get("state") == "DISMISSED" for r in reviews)
+
+
+def objectors(reviews):
+    """Human logins whose latest approve, request-changes or dismissed review is not an approval, on any commit.
+
+    A comment or a push does not clear a request for changes. A dismissed review counts too: the PR author can
+    dismiss one, and the API does not say what it was. No association filter: the caller checks write access.
+    """
     latest = {}
     for r in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
         user = r.get("user") or {}
-        if user.get("login") == app_login and r.get("commit_id") == head_sha and r.get("state") == "DISMISSED":
-            return "Claude's approval of this commit was dismissed, so it does not approve again before a new push"
-        # As on GitHub, a request for changes stands until that person approves or it is dismissed: a comment
-        # or a new push does not clear it.
-        if (user.get("login") and user.get("type") != "Bot" and r.get("author_association") in HUMAN_ASSOCIATIONS
+        if (user.get("login") and user.get("type") != "Bot"
                 and r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")):
             latest[user["login"].lower()] = r["state"]
-    if "CHANGES_REQUESTED" in latest.values():
-        return "a reviewer requested changes, so Claude does not approve"
-    return None
+    return {login for login, state in latest.items() if state != "APPROVED"}
 
 
 def failures(rating, approvals_count, required):
@@ -314,15 +327,19 @@ def cmd_run(args):
                 candidates = {a for a in candidates if a.lower() not in pushed_by}
         # Needs the App's Metadata read permission. `.permission` is the legacy level:
         # maintain is reported as write and triage as read.
-        approvers = with_write_access(
-            candidates,
-            lambda login: gh_api([f"repos/{args.repo}/collaborators/{quote(login, safe='')}/permission"])[0]["permission"],
-        )
+        def permission_of(login):
+            return gh_api([f"repos/{args.repo}/collaborators/{quote(login, safe='')}/permission"])[0]["permission"]
+
+        approvers = with_write_access(candidates, permission_of)
         ai_approves, app_login = args.ai_approves, f"{args.app_slug}[bot]"
         if ai_approves != "none":
             if not args.app_slug:  # without it the App's own review is not recognised, and each one re-runs the gate
                 raise GateFailure("--ai-approves needs --app-slug")
-            objection = ai_objection(reviews, args.head_sha, app_login)
+            objection = None
+            if ai_dismissed(reviews, args.head_sha, app_login):
+                objection = "Claude's approval of this commit was dismissed, so it does not approve again before a new push"
+            elif any(may_write(login, permission_of) for login in sorted(objectors(reviews))):
+                objection = "a reviewer's request for changes, or a dismissed review, is open, so Claude does not approve"
             if objection:
                 ai_approves = "none"
                 notes.append(objection)

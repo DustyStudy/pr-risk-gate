@@ -40,14 +40,16 @@ Claude does not approve, and the human count applies, when:
 
 - the verdict is `CHANGES`, which includes every AI error, timeout and diff over 60,000 bytes. This fails the check whoever approves;
 - the rules found a possible secret in an added line;
-- a person with the owner, member or collaborator association has requested changes and has not since approved;
-- someone dismissed Claude's approval of this commit. It approves again only after a new push.
+- a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
+- Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
+
+The human count for low risk is 0, so on a low-risk PR the last two only withhold Claude's review: the check still passes.
 
 What you accept by turning it on:
 
 - **One model call that sees only the diff becomes the approval.** It does not see the rest of the repository or run anything. A bug it misses, or a prompt injection that makes it say PASS, passes the gate with no human review. With `high` that includes workflows, IAM and infrastructure. Use `high` only where the person who merges reads the change. With more than one maintainer, use `medium` or lower.
 - **Your CI checks must be required in the ruleset**, or a PR whose tests fail can still merge.
-- **`pr-risk-gate` must be a required check, and stale approvals must be dismissed on push.** Claude's review alone is not enough: it stays on the PR if the same commit later rates worse, and then only the failing check blocks the merge.
+- **`pr-risk-gate` must be a required check, and stale approvals must be dismissed on push.** Claude's review alone is not enough: it stays on the PR if the same commit later rates worse, and then only the failing check blocks the merge. The same holds for a PR retargeted to another branch, so set both rules on every branch that requires approvals.
 
 Setup: give the App **Pull requests: read and write**, accept the new permission on its installation, then set `ai_approves` in the caller. Without the permission the mint step fails and no check is posted.
 

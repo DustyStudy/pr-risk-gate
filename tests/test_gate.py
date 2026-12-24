@@ -335,12 +335,20 @@ class CliTests(unittest.TestCase):
                                       review("bob", "COMMENTED", at="2026-01-02T00:00:00Z")], 1, False),
             ("high", rating("high"), [review("bob", "CHANGES_REQUESTED"),
                                       review("bob", "APPROVED", at="2026-01-02T00:00:00Z")], 0, True),
-            # A request for changes from an outsider does not count.
+            # The author can dismiss a request for changes, so a dismissed review holds until that person approves.
+            ("high", rating("high"), [review("bob", "DISMISSED", OLD)], 1, False),
+            # The latest review by time decides, whatever the list order or the login's case.
+            ("high", rating("high"), [review("BOB", "CHANGES_REQUESTED", at="2026-01-02T00:00:00Z"),
+                                      review("bob", "APPROVED")], 1, False),
+            # Write access decides whose request counts, not the association: eve has read, zed's lookup fails.
+            ("high", rating("high"), [review("bob", "CHANGES_REQUESTED", assoc="NONE")], 1, False),
             ("high", rating("high"), [review("eve", "CHANGES_REQUESTED", assoc="NONE")], 0, True),
+            ("high", rating("high"), [review("zed", "CHANGES_REQUESTED")], 1, False),
+            ("high", rating("high"), [review("lint[bot]", "CHANGES_REQUESTED", type="Bot")], 0, True),
         )
         for tier, r, reviews, want, approves in cases:
             with self.subTest(tier=tier, rating=r, reviews=reviews):
-                code, _, calls = self.run_gate(json.dumps(reviews), rating_data=r,
+                code, _, calls = self.run_gate(json.dumps(reviews), rating_data=r, perms={"eve": "read", "zed": "error"},
                                                extra=["--ai-approves", tier, "--app-slug", "gate-app"])
                 self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (want, "failure" if want else "success"))
                 posted = [json.loads(b) for c, b in calls if "repos/o/r/pulls/7/reviews" in c and "POST" in c]
@@ -348,7 +356,10 @@ class CliTests(unittest.TestCase):
 
     def test_ai_approval_fails_closed(self):
         extra = ["--ai-approves", "high", "--app-slug", "gate-app"]
-        self.assertEqual(self.run_gate("[]", rating_data=rating("high"), extra=extra, post_fails=True)[0], 1)
+        # The review is posted before the check, so one that cannot be posted never follows a success.
+        code, _, calls = self.run_gate("[]", rating_data=rating("high"), extra=extra, post_fails=True)
+        posts = [(c, json.loads(b)) for c, b in calls if "POST" in c]
+        self.assertEqual((code, [b.get("event") or b["conclusion"] for _, b in posts]), (1, ["APPROVE", "failure"]))
         # No slug: the App could not recognise its own review and would post one on every run.
         code, _, calls = self.run_gate("[]", rating_data=rating("low"), extra=extra[:2])
         self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
@@ -583,6 +594,16 @@ class CheckNameTests(unittest.TestCase):
         self.assertEqual(name, gate.DEFAULT_CHECK_NAME)
         self.assertIn(f"check-runs?check_name={name}&", workflow)
         self.assertIn(f"-f name={name} ", workflow)
+
+
+class AiApprovesWorkflowTests(unittest.TestCase):
+    def test_off_by_default_and_write_only_when_on(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        self.assertIn("        type: string\n        default: none\n", workflow)
+        self.assertIn("permission-pull-requests: ${{ inputs.ai_approves != 'none' && 'write' || 'read' }}", workflow)
+        self.assertIn('--ai-approves "$AI_APPROVES" --app-slug "$APP_SLUG"', workflow)
 
 
 class EgressTests(unittest.TestCase):
