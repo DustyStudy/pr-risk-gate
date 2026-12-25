@@ -438,8 +438,14 @@ class CliTests(unittest.TestCase):
         app = review("gate-app[bot]", "APPROVED", type="Bot", assoc="NONE")
         secret = rating("high")
         secret["deterministic"]["reasons"] = ["possible secret in a.py:3"]
+        undone = rating("high")
+        undone["deterministic"]["reasons"] = ["changed and undone inside the PR: .github/workflows/x.yml"]
+        submodule = rating("high")
+        submodule["deterministic"]["reasons"] = ["submodule pointer changed: vendor/lib"]
         cases = (  # (ai_approves, rating, reviews, exit code, the App posts an approval)
             ("none", rating("medium"), [], 1, False),
+            ("high", submodule, [], 1, False),
+            ("high", undone, [], 1, False),
             ("none", rating("low"), [], 0, False),
             ("medium", rating("low"), [], 0, True),
             ("medium", rating("medium"), [], 0, True),
@@ -491,7 +497,9 @@ class CliTests(unittest.TestCase):
             gate.main(self.run_argv() + ["--ai-approves", "all"])
         # ai_covers recognises a secret by the text risk.py writes.
         with open(os.path.join(gate.HERE, "risk.py"), encoding="utf-8") as f:
-            self.assertIn(gate.SECRET_REASON + "{", f.read())
+            source = f.read()
+        for reason in gate.NOT_FOR_AI:
+            self.assertIn(reason + "{", source)
 
     def test_run_passes_across_pages_and_posts_check(self):
         pages = json.dumps([review("bob", "APPROVED")]) + json.dumps([review("carol", "APPROVED")])

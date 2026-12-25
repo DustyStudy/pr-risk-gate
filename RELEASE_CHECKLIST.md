@@ -1,3 +1,32 @@
+# Release checklist: v1.5.0 (minor)
+
+From branch `feat/v1.5.0` (PR 46), on top of v1.4.1 (`ac4daf6`). README "Changes in v1.5.0" lists the three changes. No setup, permission or secret changes; the gate job may now also reach `pypi.org`. The prompts changed, so cached ratings are not reused.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | See PR 46 | CI on the PR's last commit |
+| 2 | Hashes that PyPI publishes are verified, and a wrong one is refused | PASS (live) | Fixture PRs 86, 93 and 87 at `d538693` |
+| 3 | The same check against npm | PASS (offline) | Not run live |
+| 4 | "Update branch" on a Dependabot PR keeps its prompt | PASS (live) | Fixture PR 89 at `2933442` |
+| 5 | A merge while the gate starts leaves no red check | PASS (live) | Fixture PR 89 at `2933442` |
+| 6 | Rows 2, 4 and 5 again on the build that includes v1.4.1 | OPEN | |
+| 7 | Security review of the build that includes v1.4.1 | OPEN | |
+| 8 | v1.5.0 tag and release; fixture re-pinned | See the GitHub release | |
+
+# Release checklist: v1.4.1 (patch)
+
+From `main` at `45df20a` (squash of PR 48). Ships the fixes from a security review of v1.4.0 (PRs 47 and 48, README "Changes in v1.4.1"). No permission or secret changes. The policy changed, so cached ratings are not reused.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | PASS | 146 unit tests pass or skip on Windows 11 (2 skipped); CI green on PR 48 at `f98d2d7` and on `main` at `45df20a` |
+| 2 | An honest PR on an updated branch passes | PASS (live) | Fixture PR 96 at `abbd0f3` |
+| 3 | A change undone inside the PR, and an LFS pointer, rate high, and Claude's PASS does not approve them | PASS (live) | Fixture PRs 97 and 98 |
+| 4 | Merge-base check, bot push, fork PR on the same commit, Dependabot push entries | PASS (unit) | `tests/test_gate.py`; not run live |
+| 5 | No rating is lower than in v1.4.0 | PASS | 947 merged PRs from 10 repos rated with both |
+| 6 | Security review | PASS | Three rounds, each finding re-tested by a second reviewer, and two Codex reviews (gpt-6-sol). No confirmed High or Medium finding is open. The round 3 fixes had no further independent review. What is not closed is in README "Known limits" |
+| 7 | v1.4.1 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of the release PR; the fixture's caller moves from `45df20a` to it |
+
 # Release checklist: v1.4.0 (minor)
 
 From `main` at `9041322` (squash of PR 42). Ships the opt-in Claude approver, the Dependabot prompt, and the fixes merged since v1.3.2 (README "Changes in v1.4.0"). `ai_approves` defaults to `none`, which keeps the v1.3.2 approval rules and token permissions.

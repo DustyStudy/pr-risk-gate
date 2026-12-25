@@ -30,14 +30,14 @@ POLICY = {
                    "**/setup.py", "**/setup.cfg", "**/tox.ini", "**/noxfile.py", "**/build.rs", "**/gradlew",
                    "**/gradle-wrapper.properties", "**/.npmrc", "**/.yarnrc", "**/.yarnrc.yml", "**/bunfig.toml",
                    "**/pip.conf", "**/uv.lock", "**/bun.lock", "**/bun.lockb", "**/composer.lock",
-                   "**/.pre-commit-config.yaml", "**/.devcontainer/**", ".devcontainer.json",
-                   "**/.vscode/tasks.json", "**/.claude/**", "**/.mcp.json", "**/.cursor/**", "**/.codex/**",
-                   "**/.gemini/**", "**/.agents/**", "**/gradlew.bat", "**/gradle-wrapper.jar", "**/mvnw",
-                   "**/mvnw.cmd", "**/.mvn/**", "**/.yarn/releases/**", "**/.yarn/plugins/**", "**/.pnpmfile.cjs",
-                   "**/.cargo/config", "**/.cargo/config.toml", "**/.husky/**", "**/.githooks/**", "**/lefthook.y*ml",
+                   "**/.pre-commit-config.yaml", "**/.devcontainer/**", ".devcontainer.json", "**/.vscode/tasks.json",
+                   "**/.claude/**", "**/.mcp.json", "**/.cursor/**", "**/.codex/**", "**/.gemini/**", "**/.agents/**",
+                   "**/gradlew.bat", "**/gradle-wrapper.jar", "**/mvnw", "**/mvnw.cmd", "**/.mvn/**",
+                   "**/.yarn/releases/**", "**/.yarn/plugins/**", "**/.pnpmfile.cjs", "**/.cargo/config",
+                   "**/.cargo/config.toml", "**/.husky/**", "**/.githooks/**", "**/lefthook.y*ml",
                    "**/.lefthook.y*ml", "**/.envrc", "**/pytest.ini", "**/.gitleaks.toml", "**/.gitleaksignore",
-                   "**/.trivyignore*", "**/trivy.yaml", "**/.checkov.y*ml", "**/zizmor.yml", "**/renovate.json*",
-                   "**/.renovaterc*"]},
+                   "**/.trivyignore*", "**/trivy.yaml", "**/.checkov.y*ml", "**/zizmor.yml", "**/.cargo", "**/.yarn",
+                   "**/.vscode", "**/renovate.json*", "**/.renovaterc*"]},
         {"risk": "high", "reason": "Other CI system",
          "globs": ["**/Jenkinsfile*", ".circleci/**", ".buildkite/**", ".teamcity/**", ".gitlab-ci.yml",
                    ".travis.yml", "**/azure-pipelines*.y*ml", "bitbucket-pipelines.yml", ".drone.yml",
@@ -56,15 +56,16 @@ POLICY = {
         {"risk": "medium", "reason": "Tool or agent configuration",
          "globs": ["**/jest.config.*", "**/vitest.config.*", "**/vite.config.*", "**/playwright.config.*",
                    "**/webpack.config.*", "**/rollup.config.*", "**/babel.config.*", "**/eslint.config.*",
-                   "**/.eslintrc*", "**/Rakefile", "**/justfile", "**/Taskfile.y*ml", "**/gulpfile.*",
-                   "**/Gruntfile.*", "**/CLAUDE.md", "**/AGENTS.md", "**/GEMINI.md", "**/.cursorrules"]},
+                   "**/next.config.*", "**/postcss.config.*", "**/CMakeLists.txt", "**/.eslintrc*", "**/Rakefile",
+                   "**/justfile", "**/Taskfile.y*ml", "**/gulpfile.*", "**/Gruntfile.*", "**/CLAUDE.md",
+                   "**/AGENTS.md", "**/GEMINI.md", "**/.cursorrules"]},
     ],
     "deleted_test_risk": "high",
     "secret_patterns": [
         {"name": "AWS access key id", "regex": "(AKIA|ASIA)[0-9A-Z]{16}"},
         {"name": "private key block", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"},
         {"name": "provider token", "regex": "gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|sk-ant-[A-Za-z0-9_-]{20}|xox[abeprs]-[A-Za-z0-9-]{10}"},
-        {"name": "generic token assignment", "regex": "(?i)(api[_-]?key|secret([_-]?(access[_-]?)?key)?|token|password)['\"]?\\s*[:=]\\s*['\"`][^'\"`\\s]{12,}['\"`]"},
+        {"name": "generic token assignment", "regex": "(?i)(api[_-]?key|secret([_-]?(access[_-]?)?key)?|token|password)['\"]?\\s*[:=]\\s*['\"`][^'\"\\s]{12,}['\"`]"},
     ],
 }
 
@@ -227,8 +228,8 @@ class ClassifyTest(unittest.TestCase):
                      ".husky/pre-commit", "gradle/wrapper/gradle-wrapper.jar", "mvnw", ".yarn/releases/y.cjs", "pytest.ini",
                      ".cargo/config.toml", "main.tofu", "prod.tfvars.json", "sub/.pre-commit-config.yaml", "renovate.json"],
             "medium": ["npm-shrinkwrap.json", "Pipfile.lock", "requirements/prod.txt", "app.csproj", "api.Dockerfile",
-                       "docker-compose.yml", "jest.config.js", "CLAUDE.md"],
-            "low": ["docs/pipeline.md", "src/compose.py", "src/config.toml", "docs/claude.txt"],
+                       "docker-compose.yml", "jest.config.js", "CLAUDE.md", "next.config.js", "CMakeLists.txt"],
+            "low": ["docs/pipeline.md", "src/compose.py", "src/config.toml", "docs/claude.txt", ".vscode/settings.json"],
         }
         for want, paths in cases.items():
             for path in paths:
@@ -236,7 +237,7 @@ class ClassifyTest(unittest.TestCase):
                     self.assertEqual(classify([("A", path)])["risk"], want)
 
     def test_symlink_at_a_protected_directory(self):
-        for path in (".claude", ".devcontainer", "ci", ".github", "src/secrets"):
+        for path in (".claude", ".devcontainer", "ci", ".github", "src/secrets", ".cargo", ".yarn", "a/.vscode"):
             with self.subTest(path=path):
                 self.assertEqual(classify([("A", path)])["risk"], "high")
         self.assertEqual(classify([("A", "cicd")])["risk"], "low")
@@ -284,7 +285,7 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(r["reasons"], [f"deleted test file: {path}"])
         self.assertEqual(classify([("D", "src/app.py")])["risk"], "low")
         self.assertEqual(classify([("M", "tests/test_a.py")])["risk"], "low")
-        for path in ("src/contest/a.py", "src/Latest.java", "src/latest.py"):
+        for path in ("src/contest/a.py", "src/Latest.java", "src/latest.py", "docs/openapi_spec.yaml"):
             self.assertEqual(classify([("D", path)])["risk"], "low")
 
     def test_deleted_test_risk_comes_from_policy(self):
@@ -319,15 +320,36 @@ class ClassifyTest(unittest.TestCase):
             with self.subTest(filler=filler):
                 r = classify([("M", t)], [(t, i, filler) for i in range(1, 6)], {t: 5})
                 self.assertEqual(r["reasons"], [f"test file shrunk: {t}"])
-        # Removing only comments is not a shrunk test.
-        self.assertEqual(risk.classify([("M", t)], [], POLICY, {t: 5}, {t: 0})["risk"], "low")
+        # A line that looks like a comment can switch a test on, so removing one still counts.
+        self.assertEqual(risk.classify([("M", t)], [], POLICY, {t: 5}, {t: 0})["risk"], "high")
+
+    def test_is_code(self):
+        for text, path, want in (("#[test]", "tests/a.rs", True), ("#[Test]", "tests/a.php", True), ("# x", "tests/a.php", False),
+                                 ("#include <x>", "tests/a.c", True), ("#[x]", "tests/a.py", False), ("// x", "tests/a.rs", False)):
+            with self.subTest(text=text, path=path):
+                self.assertEqual(risk.is_code(text, path), want)
+
+    def test_changed_and_undone_inside_the_pr(self):
+        r = risk.classify([("M", "a.md")], [], POLICY, undone=[("M", "b.md"), ("A", ".github/workflows/x.yml")])
+        self.assertEqual((r["risk"], r["reasons"]), ("high", ["changed and undone inside the PR: .github/workflows/x.yml"]))
+        for undone, want in (([("M", "b.md")], "low"), ([("A", "tests/test_x.py")], "high"), ([("A", ".claude")], "high"),
+                             ([("M", "vendor/lib"), ("G", "vendor/lib")], "high"), ([("M", "package.json")], "medium")):
+            with self.subTest(undone=undone):
+                self.assertEqual(risk.classify([("M", "a.md")], [], POLICY, undone=undone)["risk"], want)
+
+    def test_binary_bytes_are_not_hidden_characters_or_lines(self):
+        for data, want in ((b"\x89PNG \xc2\x85" + b"\r" * 400 + b"\xff", ("low", 1)), (b"# ok \xc2\x85run: x", ("high", 1)),
+                           (b"\xff // \xe2\x80\xa8run()", ("high", 1))):
+            with self.subTest(data=data[:12]):
+                r = risk.classify([("A", "a.bin")], [("a.bin", 1, data.decode("utf-8", "surrogateescape"))], POLICY)
+                self.assertEqual((r["risk"], r["lines"]), want)
 
     def test_bare_carriage_returns_count_as_lines(self):
         self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r" * 1500)])["risk"], "high")
         self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r")])["lines"], 1)  # CRLF file
 
     def test_hidden_unicode_is_high(self):
-        for char in ("\u202e", "\u2066", "\U000e0041"):
+        for char in ("\u202e", "\u2066", "\U000e0041", "\u2028", "\u2029", "\u0085"):
             r = classify([("M", "a.js")], [("a.js", 3, f"x {char} y")])
             self.assertEqual((r["risk"], r["reasons"]), ("high", ["hidden Unicode control character in a.js:3"]))
         self.assertEqual(classify([("M", "a.md")], [("a.md", 1, "\u05e9\u05dc\u05d5\u05dd \U0001f468\u200d\U0001f469")])["risk"], "low")
@@ -339,7 +361,7 @@ class ClassifyTest(unittest.TestCase):
     def test_secret_shapes(self):
         value = "v" * 20
         hits = [f'"password": "{value}"', f"'api_key': '{value}'", f'SECRET_KEY = "{value}"', f'AWS_SECRET_ACCESS_KEY="{value}"',
-                f"token: `{value}`", "ASIA" + "Q" * 16, "ghp_" + "a" * 36, "sk-ant-" + "a" * 20,
+                f"token: `{value}`", 'password = "abc`defghijklmnop"', "ASIA" + "Q" * 16, "ghp_" + "a" * 36, "sk-ant-" + "a" * 20,
                 "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"]
         for text in hits:
             with self.subTest(text=text):
@@ -390,7 +412,15 @@ class ParseTest(unittest.TestCase):
         for old, new, gone in (("tests/test_a.py", "tests/a.py.bak", True), ("tests/test_a.py", "tests/helpers.py", True),
                                ("a_test.go", "a_test.go.bak", True), ("a.spec.ts", "a.spec.ts.txt", True),
                                ("tests/test_a.py", "tests/unit/test_a.py", False), ("a.test.js", "a.test.ts", False),
-                               ("tests/data.json", "tests/data2.json", False)):
+                               ("tests/data.json", "tests/data2.json", False), ("tests/f/a.yml", "tests/f/a.yaml", False),
+                               ("src/test_a.py", "src/a.test.py", True), ("src/test_a.py", "src/Test_a.py", True),
+                               ("p/a_test.go", "p/a.test.go", True), ("p/a_test.go", "p/a_spec.go", True),
+                               ("spec/a_spec.rb", "spec/a_test.rb", True), ("a_test.py", "test_a.py", False),
+                               ("src/test/java/FooTest.java", "src/main/java/FooTest.java", True),
+                               ("src/test/java/FooTest.java", "src/test/java/BarTests.java", False),
+                               ("a.spec.ts", "b.spec.tsx", False), ("a.spec.ts", "a.test.ts", True),
+                               ("app/test_a.py", "app/tests.py", True), ("app/tests.py", "app/tests/test_a.py", False),
+                               ("tests/test_a.py", "src/test_a.py", False)):
             with self.subTest(old=old, new=new):
                 self.assertEqual(risk.parse_name_status(f"R100\0{old}\0{new}\0")[0], ("d" if gone else "r", old))
 
@@ -559,6 +589,56 @@ class CliTest(unittest.TestCase):
         r = json.loads(self.run_cli(grown, self.commit()).stdout)
         self.assertEqual((r["risk"], r["lines"]), ("high", 5))
         self.assertEqual(r["reasons"], ["test file shrunk: tests/test_app.py"])
+
+    def test_undone_change_is_seen_but_a_merge_of_the_base_is_not(self):
+        self.write(".github/workflows/x.yml", "on: push\n")
+        self.commit()
+        os.remove(os.path.join(self.repo, ".github", "workflows", "x.yml"))
+        self.write("n.md", "n\n")
+        r = json.loads(self.run_cli(self.base, self.commit()).stdout)
+        self.assertEqual((r["risk"], r["files"]), ("high", 1))
+        self.assertEqual(r["reasons"], ["changed and undone inside the PR: .github/workflows/x.yml"])
+        # "Update branch" after the default branch changed a workflow: nothing of that is the PR's.
+        self.git("checkout", "-q", "-b", "trunk", self.base)
+        self.write(".github/workflows/y.yml", "on: push\n")
+        trunk = self.commit()
+        self.git("checkout", "-q", "-b", "pr", self.base)
+        self.write("n.md", "n\n")
+        self.commit()
+        self.git("merge", "-q", "--no-verify", "-m", "m", trunk)
+        r = json.loads(self.run_cli(trunk, self.git("rev-parse", "HEAD").strip()).stdout)
+        self.assertEqual((r["risk"], r["reasons"]), ("low", []))
+
+    def test_a_branch_reused_after_a_squash_merge_undoes_nothing(self):
+        self.write(".github/workflows/x.yml", "on: push\n")
+        old = self.commit()
+        self.git("checkout", "-q", "-b", "trunk", self.base)
+        self.write(".github/workflows/x.yml", "on: push\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-verify", "-m", "squash")
+        trunk = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", old)
+        self.git("merge", "-q", "--no-verify", "-m", "m", trunk)
+        self.write("n.md", "n\n")
+        r = json.loads(self.run_cli(trunk, self.commit()).stdout)
+        self.assertEqual((r["risk"], r["reasons"], r["files"]), ("low", [], 1))
+
+    def test_a_change_undone_by_a_merge_is_seen(self):
+        # The change sits on a commit that forks off before the tip; one merge brings it in and the next drops it.
+        self.write(".github/workflows/x.yml", "on: push\n")
+        side = self.commit()
+        self.git("checkout", "-q", "-b", "trunk", self.base)
+        self.write("t.md", "t\n")
+        trunk = self.commit()
+        self.git("checkout", "-q", "--detach", side)
+        self.git("merge", "-q", "--no-verify", "-m", "in", trunk)
+        merged = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", trunk)
+        self.write("n.md", "n\n")
+        self.commit()
+        self.git("merge", "-q", "--no-verify", "-s", "ours", "-m", "out", merged)
+        r = json.loads(self.run_cli(trunk, self.git("rev-parse", "HEAD").strip()).stdout)
+        self.assertEqual(r["reasons"], ["changed and undone inside the PR: .github/workflows/x.yml"])
 
     def test_renamed_shrunk_test_with_renames_off(self):
         self.write("tests/test_big.py", "".join(f"{i}\n" for i in range(20)))
