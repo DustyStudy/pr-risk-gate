@@ -101,19 +101,24 @@ def may_write(login, permission_of):
 
 
 def ai_verdict(rating):
-    """PASS only for the exact string; missing or any other value -> CHANGES (fail closed)."""
-    return "PASS" if rating["ai"].get("verdict") == "PASS" else "CHANGES"
+    """PASS or MAJOR only for the exact string; missing or any other value -> CHANGES (fail closed)."""
+    verdict = rating["ai"].get("verdict")
+    return verdict if verdict in ("PASS", "MAJOR") else "CHANGES"
 
 
-def ai_covers(rating, final, ai_approves):
-    """True when Claude's PASS stands in for the human approvals: final is at or below the ai_approves tier.
+def ai_may_approve(rating, final, ai_approves):
+    """True when Claude's verdict can count as a review here: final is at or below the ai_approves tier.
 
     Never for a possible secret: a merge publishes it, and a PASS cannot take that back. Nor for content
     that is not in the diff (a submodule or LFS pointer, an undone change), because Claude has not seen it.
     """
-    return (ai_approves != "none" and ai_verdict(rating) == "PASS"
-            and RANKS.index(final) <= RANKS.index(ai_approves)
+    return (ai_approves != "none" and RANKS.index(final) <= RANKS.index(ai_approves)
             and not any(str(r).startswith(NOT_FOR_AI) for r in rating["deterministic"].get("reasons") or []))
+
+
+def ai_covers(rating, final, ai_approves):
+    """True when Claude's PASS stands in for the human approvals. A MAJOR never does."""
+    return ai_verdict(rating) == "PASS" and ai_may_approve(rating, final, ai_approves)
 
 
 def ai_dismissed(reviews, head_sha, app_login):
@@ -140,19 +145,22 @@ def objectors(reviews):
 def failures(rating, approvals_count, required):
     """The unmet conditions, as shown in the check output. Empty -> the check passes."""
     return [
-        *(["AI review: CHANGES"] if ai_verdict(rating) != "PASS" else []),
+        *(["AI review: CHANGES"] if ai_verdict(rating) == "CHANGES" else []),
         *([f"approvals {approvals_count} of {required} required"] if approvals_count < required else []),
     ]
 
 
 def decide(rating, approvals_count, policy, ai_approves="none", extra=0):
-    """-> (passed, final, required). Passes iff the AI verdict is PASS and the approvals are met.
+    """-> (passed, final, required). Passes iff the AI verdict is not CHANGES and the approvals are met.
 
     Up to the ai_approves tier, a PASS is the approval, so no human one is required.
+    A MAJOR always needs a person: one where Claude may approve the rest, else the policy's count and at least one.
     extra is added on a tier that needs human approvals.
     """
     final = max_rank(rating["deterministic"]["risk"], rating["ai"]["risk"])
     required = 0 if ai_covers(rating, final, ai_approves) else policy["approvals"][final]
+    if ai_verdict(rating) == "MAJOR":
+        required = 1 if ai_may_approve(rating, final, ai_approves) else max(1, required)
     if required:
         required += extra
     return not failures(rating, approvals_count, required), final, required
@@ -479,7 +487,7 @@ def cmd_run(args):
                 if pushed_by_other_bot(activity, args.head_sha):
                     extra = 1
                     notes.append("a bot pushed the head commit, so one of the approvers may be its author: "
-                                 "medium and high risk need one more approval")
+                                 "one more approval is needed wherever a person must approve")
         # Needs the App's Metadata read permission. `.permission` is the legacy level:
         # maintain is reported as write and triage as read.
         def permission_of(login):
@@ -499,6 +507,8 @@ def cmd_run(args):
                 ai_approves = "none"
                 notes.append(objection)
         passed, final, required = decide(rating, len(approvers), policy, ai_approves, extra)
+        if ai_verdict(rating) == "MAJOR":
+            notes.append("a new major version: read the release notes, then approve this PR")
         if ai_covers(rating, final, ai_approves):
             notes.append(f"approved by Claude (it may approve up to {ai_approves} risk)")
             # Before the check, so an approval that cannot be posted fails the check. Once per commit: the review

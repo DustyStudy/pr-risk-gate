@@ -180,6 +180,32 @@ class AiRateTests(unittest.TestCase):
                 args = "\n".join(self.args())
                 self.assertEqual([n for n in prompts if prompts[n] in args], [extra] if extra else [])
 
+    def test_major_is_a_verdict_only_with_a_bump_prompt(self):
+        major = {**OK, "risk": "high", "verdict": "MAJOR"}
+        for extra, allowed in (({"DEPENDABOT": "true"}, True), ({"HASHES_VERIFIED": "true"}, True), ({}, False),
+                               ({"DEPENDABOT": "false", "HASHES_VERIFIED": "false"}, False),
+                               ({"BUMP": "true", "verdicts": '["MAJOR"]'}, False)):
+            with self.subTest(extra=extra):
+                result = self.rate(envelope(major), extra=extra)
+                if allowed:
+                    self.assertEqual(result, major)
+                else:
+                    self.assertFallback(result, "invalid rating")
+                args = self.args()
+                schema = json.loads(args[args.index("--json-schema") + 1])
+                self.assertEqual(schema["properties"]["verdict"]["enum"], ["PASS", "CHANGES"] + ["MAJOR"] * allowed)
+        self.assertFallback(self.rate(envelope({**OK, "verdict": "APPROVE"}), extra={"DEPENDABOT": "true"}), "invalid rating")
+
+    def test_bump_prompts_say_when_a_major_version_is_major(self):
+        # Without this text a major bump could get PASS, and Claude would approve it with no person.
+        for name in ("dependabot", "hashes"):
+            with open(os.path.join(ROOT, "prompts", name + ".md"), encoding="utf-8") as f:
+                prompt = f.read()
+            for text in ("third `verdict`, `MAJOR`", "never `PASS`", "When `CHANGES` and `MAJOR` both fit, it is `CHANGES`"):
+                self.assertIn(text, prompt, name)
+        # The gate vouches for all of a Dependabot PR, but only for the looked-up hashes of any other.
+        self.assertIn("anything other than a package whose new hashes the gate looked up moves to a new major version", prompt)
+
     def test_missing_dependabot_prompt_fails_closed(self):
         tree = os.path.join(self.dir.name, "tree")
         os.makedirs(os.path.join(tree, "scripts"))

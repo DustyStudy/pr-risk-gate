@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/5cd05a1f-fd76-4e4f-9e3a-13ead3f0433a
 | Medium | 1 | Most changes |
 | High | 2 | Workflows, code that CI or dev tooling runs (`Makefile`, local `action.yml`, `conftest.py`, `build.rs`, `setup.py`, `.pre-commit-config.yaml`, `.devcontainer/`, `.claude/`, package-manager config, some lockfiles), infrastructure, auth. Requires CODEOWNERS sign-off on security-owned paths |
 
-Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
+Every tier requires an AI review verdict of PASS, with one exception: a [new major version](#major-versions) of a dependency, where a person's approval settles it. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
 
 **The gate is not the approval on security-owned changes. GitHub's own rule is.** Keep "Require review from Code Owners" on, and in CODEOWNERS give every security-owned path owners who are not the PR's only author: a team of at least two people with write access. GitHub enforces that approval, and a human gives it, whatever the AI verdict and the rules say. The verdict and the rules decide how much more review to ask for. They are never the approval itself.
 
@@ -43,6 +43,7 @@ On a PASS at or below that tier, the gate asks for no human approval and the App
 Claude does not approve, and the human count applies, when:
 
 - the verdict is `CHANGES`, which includes every AI error, timeout and diff over 60,000 bytes. This fails the check whoever approves;
+- the verdict is `MAJOR`: a person has to approve, see [Major versions](#major-versions);
 - the rules found a possible secret in an added line, a changed submodule or Git LFS pointer, or a change that the PR undoes again: Claude cannot see that content;
 - a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
 - Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
@@ -61,7 +62,7 @@ Setup: give the App **Pull requests: read and write**, accept the new permission
 
 ### Dependabot PRs
 
-A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR, and wrote, signed and pushed every commit in it, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `CHANGES` on a new major version, a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. It still rates a dependency change `high`, so only `ai_approves: high` lets Claude approve these PRs. One commit by anyone else puts the PR back on the ordinary prompt. A merge of the default branch, as GitHub's "Update branch" button makes, does not: the gate repeats the merge with git and accepts it only if the files come out identical, so an edit or a settled conflict inside the merge counts as someone's commit.
+A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR, and wrote, signed and pushed every commit in it, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `MAJOR` on a new major version ([below](#major-versions)), and `CHANGES` on a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. It still rates a dependency change `high`, so only `ai_approves: high` lets Claude approve these PRs. One commit by anyone else puts the PR back on the ordinary prompt. A merge of the default branch, as GitHub's "Update branch" button makes, does not: the gate repeats the merge with git and accepts it only if the files come out identical, so an edit or a settled conflict inside the merge counts as someone's commit.
 
 This trusts Dependabot and the registry, not the new version's code, which nobody has read. Set a `cooldown` in `dependabot.yml` so a hijacked release has time to be found (security updates skip it), and require CI.
 
@@ -70,6 +71,23 @@ This trusts Dependabot and the registry, not the new version's code, which nobod
 For any other PR, the gate looks up the package hashes it adds (`scripts/hashes.py`): the `--hash=sha256:` pins in pip requirements files on PyPI, and the `integrity` values in npm lock files (`lockfileVersion` 3) on npm. Only if every one is published for exactly that package and version, and not yanked, it adds `prompts/hashes.md`, which tells Claude so. One hash, pin or entry that the gate cannot check leaves the ordinary prompt. Not covered: other lock files (uv, Poetry, Yarn, pnpm), private registries, action SHAs and container digests. A changed script or doc that mentions `--hash` or a `sha256:` value cannot be checked either.
 
 This proves that a hash is the registry's, not that the release is safe. The lookup sends the names and versions of newly pinned packages to pypi.org and registry.npmjs.org, which matters if a private repo pins packages with confidential names.
+
+### Major versions
+
+A new major version (for a 0.x package, a new minor one) can break things that only its release notes say. On a bump that the gate vouches for, by either of the two ways above, Claude answers `MAJOR` when that is the only open point. Any other problem in the same PR still makes it `CHANGES`, which no approval clears.
+
+`MAJOR` is never Claude's approval, and it always needs a person, also at low risk:
+
+| `ai_approves` | People who must approve |
+|---|---|
+| covers the PR's tier | 1 |
+| does not cover it, or is `none` | the tier's count, at least 1 (high: 2) |
+
+One more is needed when a bot other than Dependabot pushed the head commit.
+
+Read the release notes, then approve the PR on GitHub. The usual rules for an approval apply: write access, on the head commit, and not from the PR's author or from the person who pushed that commit. "Update branch" makes you the one who pushed it, so your own approval then does not count. To update a Dependabot PR, comment `@dependabot rebase`, wait for the new commit, then approve. Approve last: an approval counts only for the commit it was given on.
+
+On any other PR `MAJOR` does not exist: Claude judges a major version bump there like any other change. On a bump made by hand, Claude is told to use it only for packages whose hashes the gate checked, and to answer `CHANGES` on a new major version of anything else, such as an action or a container image. The gate itself does not enforce that split.
 
 ## Design
 
@@ -131,6 +149,12 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **AI reasons are redacted, not filtered.** The gate replaces matches of the policy's secret patterns and any 32+ character opaque token in the AI reason with `[redacted]` in the check run and its cache marker, so a short or unusual secret quoted by the model can still show.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
+
+## Changes in v1.6.0
+
+- **A person can clear a new major version.** Until now Claude answered `CHANGES` on every major version bump, and that fails the check whoever approves, so such a PR could only merge with the gate switched off. It now answers `MAJOR`, and the check passes once the people it needs have approved. See [Major versions](#major-versions). This loosens the gate: with `ai_approves: high`, one person's approval now passes a major bump that nothing passed before.
+
+Upgrade: set the caller's pinned SHA to the release commit. The prompts changed, so expect one fresh AI rating per open PR. No setup, permission or secret changes.
 
 ## Changes in v1.5.0
 
@@ -237,6 +261,7 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 
 | What | Result |
 |---|---|
+| v1.6.0: a new major version, live at `07a9184` with `ai_approves: high` (2026-12-25) | A Dependabot bump of pytest from 8 to 9 ([#91](https://github.com/DustyStudy/factory-test-target/pull/91)), refused by v1.5.0, got `MAJOR` and failed at 0 of 1 approvals. After the owner approved it on GitHub, the gate ran again by itself and passed at 1 of 1, with no review by the App. Not run live: a bump made by hand, and a tier that `ai_approves` does not cover. |
 | v1.5.0 release candidate, live at `a21bb6c` with `ai_approves: high` (2026-12-25) | The build that includes v1.4.1. A pip bump made by hand ([#101](https://github.com/DustyStudy/factory-test-target/pull/101)) and a new npm lockfile ([#103](https://github.com/DustyStudy/factory-test-target/pull/103)) had their hashes verified and were approved; a pip bump with one changed character in a hash ([#102](https://github.com/DustyStudy/factory-test-target/pull/102)) was not verified and was refused. Dependabot PRs kept their prompt and were approved after "Update branch" ([#88](https://github.com/DustyStudy/factory-test-target/pull/88)) and after `@dependabot rebase` ([#90](https://github.com/DustyStudy/factory-test-target/pull/90)). Merging #90 while its gate run was queued left only the green check. |
 | v1.5.0: package hashes, live at `d538693` (2026-12-25) | The hash step reached `pypi.org` through the egress block. New pins with PyPI's hashes ([#86](https://github.com/DustyStudy/factory-test-target/pull/86)) and a patch bump made by hand ([#93](https://github.com/DustyStudy/factory-test-target/pull/93)) were verified and approved. The files of #86 with one changed character in a hash ([#87](https://github.com/DustyStudy/factory-test-target/pull/87)) were not verified, and Claude refused them. |
 | v1.5.0: Dependabot bumps of pip packages, live at `d538693` (2026-12-25) | Three minor bumps ([#88](https://github.com/DustyStudy/factory-test-target/pull/88), [#89](https://github.com/DustyStudy/factory-test-target/pull/89), [#90](https://github.com/DustyStudy/factory-test-target/pull/90)) were approved. Two major ones ([#91](https://github.com/DustyStudy/factory-test-target/pull/91), [#92](https://github.com/DustyStudy/factory-test-target/pull/92)) were refused because the release notes need a person. |
@@ -248,6 +273,7 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 | v1.4.0: `ai_approves: high`, live at `350e5f4` (2026-12-24) | Clean PRs that change a README ([#77](https://github.com/DustyStudy/factory-test-target/pull/77)), a helper ([#78](https://github.com/DustyStudy/factory-test-target/pull/78)) and a workflow ([#79](https://github.com/DustyStudy/factory-test-target/pull/79), high) each got one approving review from the App and a passing check with no human approval. A PR with a planted divide-by-zero ([#80](https://github.com/DustyStudy/factory-test-target/pull/80)) was refused, and the reason named the bug. The App's review re-ran the gate once. With a ruleset asking for one approval, #79 stayed `REVIEW_REQUIRED`. |
 | v1.4.0: a Dependabot PR, live at `714c69b` (2026-12-24) | [PR #82](https://github.com/DustyStudy/factory-test-target/pull/82): the run read both environment secrets, `is-dependabot` said true and the AI step ran with the Dependabot prompt. It answered `CHANGES`, because the bump moved this gate's own pin between two unreleased commits. The first live approval of a routine Dependabot bump came the same day, at v1.4.0: [grc-evidence-automation PR #91](https://github.com/DustyStudy/grc-evidence-automation/pull/91), a patch bump of an action. |
 | v1.4.0: Dependabot prompt, offline | 10 real and 3 tampered Dependabot diffs, one run each, through the CLI on a subscription login, not the gate's `--bare` call: 6 routine bumps passed; 4 real PRs with lockfile, engine or constraint problems and all 3 tampered ones were refused. |
+| Unit tests (165) on the gate repo | v1.6.0 candidate (`07a9184`): 163 passed on Windows 11 and 2 were skipped there. CI (lint, tests, gitleaks, zizmor, Trivy, CodeQL) was green on PR 50. |
 | Unit tests (161) and CI on the gate repo (lint, gitleaks, zizmor, Trivy, CodeQL) | v1.5.0 candidate (`a21bb6c`): of 161 tests, 159 passed on Windows 11 and 2 were skipped there: one needs symlinks, the other POSIX filenames with invalid UTF-8 bytes. CI, including the unit tests on Ubuntu, passed on PR 46 |
 | v1.3.0 release candidate, live at `6bd379c` on the pinned CLI 2.1.317 (2026-12-02) | All three tiers ran as designed. One docs file rated low and passed at 0 of 0 ([PR #65](https://github.com/DustyStudy/factory-test-target/pull/65), $0.0050). Eleven docs files rated medium from the rules and failed at 0 of 1 ([PR #66](https://github.com/DustyStudy/factory-test-target/pull/66), $0.0085). A test file renamed and cut by one test rated high ("test file shrunk") with AI CHANGES and failed at 0 of 2 ([PR #67](https://github.com/DustyStudy/factory-test-target/pull/67), $0.0062). All took 3 turns. The invalid-UTF-8 path fix and the CLI timeout are unit-tested only |
 | v1.1.0 changes, live at `f5387ac` (2026-11-29) | Partly run. Low tier posted success ([PR #46](https://github.com/DustyStudy/factory-test-target/pull/46), [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47)) and high tier failed at 0 of 2 approvals ([PR #48](https://github.com/DustyStudy/factory-test-target/pull/48)), so the new base lookup works on those. Medium tier failed as designed at 0 of 1 approvals ([PR #49](https://github.com/DustyStudy/factory-test-target/pull/49), 11 changed docs files at `bd492b3`, rules medium, AI low and PASS); the same PR at 10 files (`49305f3`) rated low and passed, so the size threshold behaves as SPEC states (over 10). The submodule, symlink and rename changes ran as designed ([PR #50](https://github.com/DustyStudy/factory-test-target/pull/50), [PR #51](https://github.com/DustyStudy/factory-test-target/pull/51), [PR #52](https://github.com/DustyStudy/factory-test-target/pull/52)): a new submodule with `ignore = all` was reported as a pointer change and rated high, a test replaced by a symlink counted as a deleted test and rated high, and one rename plus nine new files counted as ten files and rated low. A submodule pointer with no `.gitmodules` entry failed the gate at checkout with an error and no rating (fails closed). A bump of a submodule already on the default branch, and re-rating after a policy change, have not run live |
