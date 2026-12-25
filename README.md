@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/5cd05a1f-fd76-4e4f-9e3a-13ead3f0433a
 | Medium | 1 | Most changes |
 | High | 2 | Workflows, code that CI or dev tooling runs (`Makefile`, local `action.yml`, `conftest.py`, `build.rs`, `setup.py`, `.pre-commit-config.yaml`, `.devcontainer/`, `.claude/`, package-manager config, some lockfiles), infrastructure, auth. Requires CODEOWNERS sign-off on security-owned paths |
 
-Every tier requires an AI review verdict of PASS. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
+Every tier requires an AI review verdict of PASS, with one exception: a [new major version](#major-versions) of a dependency, where a person's approval settles it. The review is one Claude call per PR, with no built-in tools (no file, shell or network access), that judges correctness and security as well as risk.
 
 **The gate is not the approval on security-owned changes. GitHub's own rule is.** Keep "Require review from Code Owners" on, and in CODEOWNERS give every security-owned path owners who are not the PR's only author: a team of at least two people with write access. GitHub enforces that approval, and a human gives it, whatever the AI verdict and the rules say. The verdict and the rules decide how much more review to ask for. They are never the approval itself.
 
@@ -43,6 +43,7 @@ On a PASS at or below that tier, the gate asks for no human approval and the App
 Claude does not approve, and the human count applies, when:
 
 - the verdict is `CHANGES`, which includes every AI error, timeout and diff over 60,000 bytes. This fails the check whoever approves;
+- the verdict is `MAJOR`: a person has to approve, see [Major versions](#major-versions);
 - the rules found a possible secret in an added line, a changed submodule or Git LFS pointer, or a change that the PR undoes again: Claude cannot see that content;
 - a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
 - Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
@@ -61,7 +62,7 @@ Setup: give the App **Pull requests: read and write**, accept the new permission
 
 ### Dependabot PRs
 
-A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR, and wrote, signed and pushed every commit in it, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `CHANGES` on a new major version, a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. It still rates a dependency change `high`, so only `ai_approves: high` lets Claude approve these PRs. One commit by anyone else puts the PR back on the ordinary prompt. A merge of the default branch, as GitHub's "Update branch" button makes, does not: the gate repeats the merge with git and accepts it only if the files come out identical, so an edit or a settled conflict inside the merge counts as someone's commit.
+A diff cannot show that a new hash or commit SHA is genuine, so on the ordinary prompt Claude refused most routine Dependabot bumps. When Dependabot opened the PR, and wrote, signed and pushed every commit in it, the gate adds `prompts/dependabot.md`: Claude then accepts that those values come from Dependabot and looks for what a bump can break. It answers `MAJOR` on a new major version ([below](#major-versions)), and `CHANGES` on a broken or loosened constraint, a lost platform pin, a changed source, or any edit that is not a dependency change. It still rates a dependency change `high`, so only `ai_approves: high` lets Claude approve these PRs. One commit by anyone else puts the PR back on the ordinary prompt. A merge of the default branch, as GitHub's "Update branch" button makes, does not: the gate repeats the merge with git and accepts it only if the files come out identical, so an edit or a settled conflict inside the merge counts as someone's commit.
 
 This trusts Dependabot and the registry, not the new version's code, which nobody has read. Set a `cooldown` in `dependabot.yml` so a hijacked release has time to be found (security updates skip it), and require CI.
 
@@ -70,6 +71,21 @@ This trusts Dependabot and the registry, not the new version's code, which nobod
 For any other PR, the gate looks up the package hashes it adds (`scripts/hashes.py`): the `--hash=sha256:` pins in pip requirements files on PyPI, and the `integrity` values in npm lock files (`lockfileVersion` 3) on npm. Only if every one is published for exactly that package and version, and not yanked, it adds `prompts/hashes.md`, which tells Claude so. One hash, pin or entry that the gate cannot check leaves the ordinary prompt. Not covered: other lock files (uv, Poetry, Yarn, pnpm), private registries, action SHAs and container digests. A changed script or doc that mentions `--hash` or a `sha256:` value cannot be checked either.
 
 This proves that a hash is the registry's, not that the release is safe. The lookup sends the names and versions of newly pinned packages to pypi.org and registry.npmjs.org, which matters if a private repo pins packages with confidential names.
+
+### Major versions
+
+A new major version (for a 0.x package, a new minor one) can break things that only its release notes say. On a bump that the gate vouches for, by either of the two ways above, Claude answers `MAJOR` when that is the only open point. Any other problem in the same PR still makes it `CHANGES`, which no approval clears.
+
+`MAJOR` is never Claude's approval, and it always needs a person, also at low risk:
+
+| `ai_approves` | People who must approve |
+|---|---|
+| covers the PR's tier | 1 |
+| does not cover it, or is `none` | the tier's count, at least 1 (high: 2) |
+
+Read the release notes, then approve the PR on GitHub. The usual rules for an approval apply: write access, on the head commit, and not from the PR's author or from the person who pushed that commit. "Update branch" makes you the one who pushed it, so your own approval then does not count. To update a Dependabot PR, comment `@dependabot rebase`, wait for the new commit, then approve.
+
+On any other PR `MAJOR` does not exist: Claude judges a major version bump there like any other change.
 
 ## Design
 
@@ -131,6 +147,12 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **AI reasons are redacted, not filtered.** The gate replaces matches of the policy's secret patterns and any 32+ character opaque token in the AI reason with `[redacted]` in the check run and its cache marker, so a short or unusual secret quoted by the model can still show.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
+
+## Changes in v1.6.0
+
+- **A person can clear a new major version.** Until now Claude answered `CHANGES` on every major version bump, and that fails the check whoever approves, so such a PR could only merge with the gate switched off. It now answers `MAJOR`, and the check passes once the people it needs have approved. See [Major versions](#major-versions). This loosens the gate: with `ai_approves: high`, one person's approval now passes a major bump that nothing passed before.
+
+Upgrade: set the caller's pinned SHA to the release commit. The prompts changed, so expect one fresh AI rating per open PR. No setup, permission or secret changes.
 
 ## Changes in v1.5.0
 

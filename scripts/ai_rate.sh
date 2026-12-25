@@ -25,14 +25,18 @@ diff_file="${DIFF_FILE:-}"
 # Read first: a failed $(cat) inside the claude arguments would not stop the call, only empty the prompt.
 prompt="$(cat "$here/../prompts/risk.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
 [[ "$prompt" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
+# MAJOR (only a new major version is left for a person) exists only where the gate vouches for the bump.
+verdicts='["PASS","CHANGES"]'
 # Set by the gate (gate.py is-dependabot), never by the PR. Hashes and SHAs cannot be checked from a diff, so without
 # this the model refuses most routine bumps.
 if [ "${DEPENDABOT:-}" = "true" ]; then
+  verdicts='["PASS","CHANGES","MAJOR"]'
   extra="$(cat "$here/../prompts/dependabot.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
   [[ "$extra" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
   prompt+=$'\n\n'"$extra"
 # Set by the gate (hashes.py) when PyPI and npm publish every package hash the PR adds.
 elif [ "${HASHES_VERIFIED:-}" = "true" ]; then
+  verdicts='["PASS","CHANGES","MAJOR"]'
   extra="$(cat "$here/../prompts/hashes.md" 2>/dev/null)" || fallback "AI rating unavailable: no prompt"
   [[ "$extra" =~ [^[:space:]] ]] || fallback "AI rating unavailable: no prompt"
   prompt+=$'\n\n'"$extra"
@@ -43,7 +47,7 @@ work="$(mktemp -d)" || fallback "AI rating unavailable: no temp dir"
 trap 'rm -rf "$work" || true' EXIT
 
 # Strict: the CLI validates the reply against this schema, and the jq checks below repeat it.
-schema='{"type":"object","properties":{"risk":{"type":"string","enum":["low","medium","high"]},"verdict":{"type":"string","enum":["PASS","CHANGES"]},"reason":{"type":"string"}},"required":["risk","verdict","reason"],"additionalProperties":false}'
+schema='{"type":"object","properties":{"risk":{"type":"string","enum":["low","medium","high"]},"verdict":{"type":"string","enum":'"$verdicts"'},"reason":{"type":"string"}},"required":["risk","verdict","reason"],"additionalProperties":false}'
 
 # No built-in tools (no file, shell or network access) and --bare, so the model cannot read the runner's files
 # or environment. Its only tool is the CLI's StructuredOutput, which carries the schema-checked reply.
@@ -68,5 +72,5 @@ reply="$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and .is_e
   || fallback "AI rating unavailable: no valid reply"
 # jq rebuilds the object, so only the three validated fields reach stdout, on one line. A model reason must not start
 # like a fallback's: gate.py does not cache those, so a PR could be re-rated until it passed.
-jq -ce 'select(keys == ["reason", "risk", "verdict"] and (.risk | IN("low", "medium", "high")) and (.verdict | IN("PASS", "CHANGES")) and (.reason | type == "string")) | {risk, verdict, reason: (.reason | sub("^AI rating"; "The AI rating"))}' <<<"$reply" \
+jq -ce --argjson verdicts "$verdicts" 'select(keys == ["reason", "risk", "verdict"] and (.risk | IN("low", "medium", "high")) and (.verdict | IN($verdicts[])) and (.reason | type == "string")) | {risk, verdict, reason: (.reason | sub("^AI rating"; "The AI rating"))}' <<<"$reply" \
   || fallback "AI rating unavailable: invalid rating"

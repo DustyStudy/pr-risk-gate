@@ -133,8 +133,31 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(gate.decide(rating("low", verdict="CHANGES"), 2, POLICY), (False, "low", 0))
         self.assertEqual(gate.failures(rating("low", verdict="CHANGES"), 2, 0), ["AI review: CHANGES"])
 
+    def test_major_always_needs_a_person(self):
+        cases = (  # (final risk, ai_approves, extra, required)
+            ("low", "none", 0, 1),  # a PASS needs nobody here
+            ("medium", "none", 0, 1),
+            ("high", "none", 0, 2),
+            ("high", "medium", 0, 2),
+            ("high", "high", 0, 1),  # Claude covers the tier, so only the major version is left to a person
+            ("low", "high", 0, 1),
+            ("high", "high", 1, 2),  # a bot pushed the head commit
+            ("low", "none", 1, 2),
+        )
+        for risk, tier, extra, required in cases:
+            with self.subTest(risk=risk, tier=tier, extra=extra):
+                r = rating(risk, verdict="MAJOR")
+                self.assertFalse(gate.ai_covers(r, risk, tier))
+                self.assertEqual(gate.decide(r, required, POLICY, tier, extra), (True, risk, required))
+                self.assertEqual(gate.decide(r, required - 1, POLICY, tier, extra), (False, risk, required))
+        # What Claude cannot see keeps the full count.
+        for reason in gate.NOT_FOR_AI:
+            r = rating("high", verdict="MAJOR")
+            r["deterministic"]["reasons"] = [reason + "x"]
+            self.assertEqual(gate.decide(r, 1, POLICY, "high"), (False, "high", 2))
+
     def test_missing_or_unknown_verdict_fails_closed(self):
-        for verdict in (None, "pass", "PASS ", "APPROVE", "", True, 1, ["PASS"]):
+        for verdict in (None, "pass", "PASS ", "APPROVE", "", True, 1, ["PASS"], "major", "MAJOR ", ["MAJOR"]):
             with self.subTest(verdict=verdict):
                 self.assertEqual(gate.decide(rating("low", verdict=verdict), 2, POLICY), (False, "low", 0))
 
@@ -485,6 +508,32 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (want, "failure" if want else "success"))
                 posted = [json.loads(b) for c, b in calls if "repos/o/r/pulls/7/reviews" in c and "POST" in c]
                 self.assertEqual([(p["event"], p["commit_id"]) for p in posted], [("APPROVE", HEAD)] if approves else [])
+
+    def test_a_major_bump_waits_for_one_person(self):
+        extra = ["--ai-approves", "high", "--app-slug", "gate-app"]
+        bob, app = review("bob", "APPROVED"), review("gate-app[bot]", "APPROVED", type="Bot", assoc="NONE")
+        cases = (  # (reviews, approvals text, exit code)
+            ([], "0 of 1", 1),
+            ([bob], "1 of 1", 0),
+            ([app], "0 of 1", 1),  # Claude's own earlier approval is not a person's
+            ([review("alice", "APPROVED")], "0 of 1", 1),  # the author
+            ([{**bob, "commit_id": OLD}], "0 of 1", 1),
+            ([review("eve", "APPROVED")], "0 of 1", 1),  # read access only
+            ([bob, review("carol", "CHANGES_REQUESTED")], "1 of 2", 1),
+        )
+        for reviews, text, want in cases:
+            with self.subTest(reviews=reviews):
+                code, _, calls = self.run_gate(json.dumps(reviews), rating_data=rating("high", verdict="MAJOR"),
+                                               perms={"eve": "read"}, extra=extra)
+                body = json.loads(calls[-1][1])
+                self.assertEqual((code, body["conclusion"]), (want, "failure" if want else "success"))
+                self.assertIn(f"**Approvals:** {text} required", body["output"]["summary"])
+                self.assertIn("**AI review:** MAJOR", body["output"]["summary"])
+                self.assertIn("read the release notes", body["output"]["summary"])
+                # Claude never approves it, before or after the person does.
+                self.assertFalse([c for c, _ in calls if "repos/o/r/pulls/7/reviews" in c and "POST" in c])
+                # The person's review re-runs the gate, which must find the same rating in the cache.
+                self.assertEqual(gate.parse_marker(body["output"]["text"])["ai"]["verdict"], "MAJOR")
 
     def test_ai_approval_fails_closed(self):
         extra = ["--ai-approves", "high", "--app-slug", "gate-app"]
