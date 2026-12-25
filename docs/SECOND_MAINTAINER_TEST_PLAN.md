@@ -30,7 +30,7 @@ Nobody uses an admin bypass during the tests. The ruleset's bypass list stays em
    gh api repos/R/rulesets                              # find the ruleset id
    gh api repos/R/rulesets/ID > ruleset-before.json
    gh api repos/R/contents/.github/CODEOWNERS --jq .content | base64 -d > CODEOWNERS-before   # adjust the path if the file is elsewhere
-   gh variable get PR_RISK_APP_ID --repo R              # the App ID is not a secret
+   gh api repos/R/contents/.github/workflows/pr-risk-gate.yml --jq .content | base64 -d | grep app_id   # not a secret
    ```
 3. **Ruleset R0** on the default branch. Set exactly these, and record any other rule the ruleset already has:
    - Enforcement status: Active. Bypass list: empty.
@@ -181,7 +181,7 @@ Setup: the native configuration that T1 to T1c showed to hold (ruleset R0, or R0
 
 1. **Author** opens a PR like the one in T2: 11 docs files, one under `docs/security/`. **Maintainer 2** approves.
    Expected: success, `medium risk: 1/1 approvals`. **APPROVED**, **CLEAN**. **Record.** Do not merge.
-2. **Author** sets a wrong App ID: `gh variable set PR_RISK_APP_ID --repo R --body 1`.
+2. **Author** sets a wrong App ID: merge a change of `app_id` to `"1"` in the caller, `.github/workflows/pr-risk-gate.yml`.
 3. **Author** dismisses Maintainer 2's approval, as in T2 step 5.
    Expected:
    - The gate run fails at "Mint the App token" and posts no check.
@@ -191,7 +191,7 @@ Setup: the native configuration that T1 to T1c showed to hold (ruleset R0, or R0
    **Record**, with the run URL.
 4. **Author** tries to merge (`gh pr merge N --repo R --squash`).
    Expected: GitHub refuses. Record the message. If it merges, record the merge commit: T5 has failed.
-5. **Author** restores the App ID (`gh variable set PR_RISK_APP_ID --repo R --body ORIGINAL_ID`) and checks it with `gh variable get`.
+5. **Author** restores the App ID in the caller the same way.
 6. **Author** starts a gate run with a comment review (`gh pr review N --repo R --comment --body "T5"`).
    Expected: the gate mints the token and posts **failure**, `0/1`, newer than the stale success. **BLOCKED**. **Record.** Close the PR.
 
@@ -203,7 +203,7 @@ Not covered: a PR on unowned paths. Nothing but the stale success decides there,
 ## Cleanup
 
 1. Close every test PR that is still open and delete its branch.
-2. Confirm `gh variable get PR_RISK_APP_ID --repo R` prints the original ID.
+2. Confirm the caller on the default branch has the original `app_id`.
 3. Restore `CODEOWNERS-before` on the default branch, the same way as in "Before you start" step 4.
 4. Restore the ruleset by hand, then compare a new export with the saved one. Only timestamps may differ:
    ```

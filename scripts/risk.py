@@ -6,7 +6,16 @@ import subprocess
 import sys
 
 LEVELS = ["low", "medium", "high"]
-TEST_GLOBS = ["**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.*", "**/*.spec.*"]
+# Compared in lower case, like the path rules.
+TEST_DIR_GLOBS = ["**/tests/**", "**/test/**", "**/__tests__/**", "**/*.tests/**"]
+TEST_NAME_GLOBS = ["**/test_*.py", "**/tests.py", "**/*_test.*", "**/*_spec.*", "**/*.spec.*", "**/*.test.*"]
+# Case matters here: Latest.java is not a test.
+TEST_CASED_GLOBS = [f"**/*{suffix}.{ext}" for suffix in ("Test", "Tests") for ext in ("java", "kt", "cs", "swift", "php")]
+JS_EXTENSIONS = ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts")
+COMMENT_STARTS = ("#", "//", "/*")
+# Bidirectional controls and Unicode tag characters: what a person sees is not what runs, or what the AI reads.
+HIDDEN = re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+LFS_OID = re.compile(r"oid sha256:[0-9a-f]{64}\s*")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -23,18 +32,41 @@ def match_glob(path, pattern):
     return re.fullmatch(rx, path, re.DOTALL) is not None
 
 
+def is_test_name(path):
+    return (any(match_glob(path.lower(), g) for g in TEST_NAME_GLOBS)
+            or any(match_glob(path, g) for g in TEST_CASED_GLOBS))
+
+
 def is_test_path(path):
-    return any(match_glob(path, g) for g in TEST_GLOBS)
+    return is_test_name(path) or any(match_glob(path.lower(), g) for g in TEST_DIR_GLOBS)
 
 
-def classify(changes, added_lines, policy, deleted=None):
-    """changes: [(status, path)], added_lines: [(path, lineno, text)], deleted: {path: deleted line count}."""
+def still_a_test(old, new):
+    """False if a test renamed from old to new may no longer run: it left the test paths, or its name stopped matching."""
+    if not is_test_path(new) or (is_test_name(old) and not is_test_name(new)):
+        return False
+    a, b = (p.lower().rpartition(".")[2] for p in (old, new))
+    return a == b or (a in JS_EXTENSIONS and b in JS_EXTENSIONS)
+
+
+def is_code(text):
+    """False for a blank or commented-out line. shortcut: block comments and skip markers count as code; the AI sees them."""
+    return bool(text.strip()) and not text.lstrip().startswith(COMMENT_STARTS)
+
+
+def classify(changes, added_lines, policy, deleted=None, deleted_code=None):
+    """changes: [(status, path)], added_lines: [(path, lineno, text)], deleted: {path: deleted line count}.
+
+    deleted_code is deleted without blank and commented-out lines (default: the same counts).
+    """
     deleted = deleted or {}
+    deleted_code = deleted if deleted_code is None else deleted_code
     floors = []  # (risk, reason)
     paths = [p for _, p in changes]
     for rule in policy["path_rules"]:
         # Path rules ignore case: IAM_roles.json and Auth/ are as sensitive as iam_roles.json and auth/.
-        hits = [p for p in paths if any(match_glob(p.lower(), g.lower()) for g in rule["globs"])]
+        # p + "/": a symlink at the directory itself (.claude -> docs/x) brings in files that dir/** would match.
+        hits = [p for p in paths if any(match_glob(q, g.lower()) for g in rule["globs"] for q in (p.lower(), p.lower() + "/"))]
         if hits:
             more = f" (+{len(hits) - 1} more)" if len(hits) > 1 else ""
             floors.append((rule["risk"], f"{rule['reason']}: {hits[0]}{more}"))
@@ -45,14 +77,15 @@ def classify(changes, added_lines, policy, deleted=None):
     # "d": a test renamed to a non-test path. "T": a test replaced by a symlink or submodule. Neither runs any more.
     for path in (p for s, p in changes if s in ("D", "d", "T") and is_test_path(p)):
         floors.append((policy["deleted_test_risk"], f"deleted test file: {path}"))
-    # A test gutted in place (or while renamed) is as good as deleted.
+    # A test gutted in place (or while renamed) is as good as deleted. Blank or commented lines do not make up for it.
     for path in dict.fromkeys(p for s, p in changes if s in ("M", "R") and is_test_path(p)):
-        if deleted.get(path, 0) > sum(1 for a in added_lines if a[0] == path):
+        if deleted_code.get(path, 0) > sum(1 for a in added_lines if a[0] == path and is_code(a[2])):
             floors.append((policy["deleted_test_risk"], f"test file shrunk: {path}"))
 
     # A rename is one changed file: its source ("r"/"d") counts for path rules, not for size.
     files = len({p for s, p in changes if s not in ("r", "d", "G")})
-    lines = len(added_lines) + sum(deleted.values())
+    # A bare carriage return also ends a line in Python and JavaScript, but not for git.
+    lines = sum(1 + a[2].rstrip("\r").count("\r") for a in added_lines) + sum(deleted.values())
     for n, unit in ((lines, "lines"), (files, "files")):
         for level in ("high", "medium"):
             limit = policy["size"][f"{level}_{unit}"]
@@ -65,6 +98,11 @@ def classify(changes, added_lines, policy, deleted=None):
         if any(pattern.search(text) for pattern in patterns):
             # Keep the report useful without including policy values or matched text.
             floors.append(("high", f"possible secret in {path}:{lineno}"))
+        if HIDDEN.search(text):
+            floors.append(("high", f"hidden Unicode control character in {path}:{lineno}"))
+        # As with a submodule, the new content is not in the diff.
+        if LFS_OID.fullmatch(text):
+            floors.append(("high", f"Git LFS pointer changed: {path}"))
 
     # LEVELS.index raises on an unknown risk value in the policy: fail closed.
     risk = LEVELS[max([LEVELS.index(r) for r, _ in floors], default=0)]
@@ -74,7 +112,7 @@ def classify(changes, added_lines, policy, deleted=None):
 def parse_name_status(out):
     """Parse `git diff --raw -M -z` (or `--name-status -M -z`) output into [(status, path)].
 
-    A rename's source path is ("r", old), or ("d", old) when a test path leaves the test globs.
+    A rename's source path is ("r", old), or ("d", old) when a test may no longer run under its new name.
     A raw record whose old or new mode is 160000 (a submodule commit pointer) adds ("G", path) after its change.
     """
     tok = out.split("\0")
@@ -89,8 +127,7 @@ def parse_name_status(out):
             old, new = tok[i + 1], tok[i + 2]
             i += 3
             if status == "R":
-                # A test renamed to a non-test path no longer runs: treat as deleted.
-                gone = is_test_path(old) and not is_test_path(new)
+                gone = is_test_path(old) and not still_a_test(old, new)
                 changes.append(("d" if gone else "r", old))
             changes.append((status, new))
         elif status in ("A", "D", "M", "T"):
@@ -121,11 +158,11 @@ def unquote_git(s):
 
 
 def parse_patch(out):
-    """Parse `git diff -U0` output into ([(path, lineno, text)], {path: deleted_count}).
+    """Parse `git diff -U0` output into ([(path, lineno, text)], {path: deleted_count}, {path: deleted_code_count}).
 
-    Lines of a deleted file are counted under "/dev/null" (its "+++" path).
+    Lines of a deleted file are counted under "/dev/null" (its "+++" path). The last dict leaves out what is_code rejects.
     """
-    added, deleted = [], {}
+    added, deleted, deleted_code = [], {}, {}
     path, lineno, old, new = None, 0, 0, 0
     for line in out.split("\n"):
         if old or new:
@@ -136,6 +173,7 @@ def parse_patch(out):
                 new -= 1
             elif line.startswith("-") and old:
                 deleted[path] = deleted.get(path, 0) + 1
+                deleted_code[path] = deleted_code.get(path, 0) + is_code(line[1:])
                 old -= 1
             elif not line.startswith("\\"):
                 raise ValueError("unexpected line inside diff hunk")
@@ -151,7 +189,7 @@ def parse_patch(out):
                 new = 1 if m[3] is None else int(m[3])
     if old or new:
         raise ValueError("truncated diff hunk")
-    return added, deleted
+    return added, deleted, deleted_code
 
 
 def git_diff(*args):
@@ -179,8 +217,8 @@ def main():
             policy = json.load(f)
         rng = f"{a.base}...{a.head}"
         changes = parse_name_status(git_diff("--raw", "-M", "-z", rng))
-        added, deleted = parse_patch(git_diff("-U0", "-M", rng))
-        result = classify(changes, added, policy, deleted)
+        added, deleted, deleted_code = parse_patch(git_diff("-U0", "-M", rng))
+        result = classify(changes, added, policy, deleted, deleted_code)
     # Fail closed: any git, policy or parse error fails the gate with one stderr line and exit 1.
     # A policy file of the wrong shape can raise almost anything, so the catch stays broad.
     except Exception as error:  # noqa: BLE001

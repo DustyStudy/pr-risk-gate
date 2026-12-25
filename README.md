@@ -78,7 +78,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - The App key and the Anthropic key live in a **GitHub environment**, `pr-risk-gate`. Its deployment branch rule allows only the default branch. A PR or branch job cannot read them, and neither can a workflow from a branch that is not the default branch.
 - The gate reads the PR, rates the diff at the head commit, counts approvals and posts the check.
 - A PR into any branch other than the default branch fails its check.
-- The rating is cached per PR, head commit and merge base. Review events reuse it, so an approval cannot change the rating. A base that moves under the PR changes the merge base and forces a fresh rating.
+- The rating is cached per PR, head commit and merge base. Review events reuse it, so an approval cannot change the rating. When the gate runs again and the merge base has moved, it rates afresh. A moving default branch does not start a run by itself, so require up-to-date branches (Setup step 6).
 - **Scripts that workflows call are a list you keep.** The `Script that a workflow runs` path rule rates `ci/`, `.ci/` and `scripts/ci/` high. The gate reads its policy from the pinned gate commit, so to list your own scripts (a `tools/release.sh` your workflow runs, say), add their globs to that rule in your fork of the gate and pin the fork.
 
 ## Security model
@@ -92,12 +92,18 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Approvals count only from people with write access.** An approval counts only if it is the reviewer's latest submitted review, is on the current head commit, is not from the PR author, the head commit's author or committer, or whoever pushed the head commit, is not from a bot, and comes from a user whose repository permission is admin, maintain or write.
 - **A reply in a review thread counts as a new review.** GitHub records a comment reply as a COMMENTED review, so a reviewer who approves and then replies "thanks" loses the approval until they approve again. This is stricter than GitHub's own branch protection, on purpose.
 - **Fail closed.** A rule error posts a failing check. A missing API key rates the PR high.
+- **A bot's push needs one more approval.** Any writer can push code through a workflow token or another App and then approve it; the activity log names only the bot. When a bot other than Dependabot pushed the head commit, medium needs 2 approvals and high 3. If a person pushes last, the normal count applies.
+- **The rated diff must be what a merge lands.** A PR with several merge bases, a conflict, or an edit that git would carry to a renamed file fails until the default branch is merged into it.
 - **Same-repository PRs only, into the default branch only.** Fork PRs are refused, and so are runs with no PR attached and PRs into other branches.
 - **A commit that heads more than one open PR is refused.** Otherwise one PR's approvals could satisfy another PR on the same commit.
-- **Cancellation still posts a failure.** A writer who cancels a run cannot leave an earlier success standing.
+- **Cancellation still posts a failure**, when the job's steps were already running. Known limits lists the ways to kill a run that do not.
 
 ## Known limits
 
+- **A killed run leaves the earlier result standing.** A writer who force-cancels a gate run, or cancels it while it is still queued, stops the step that posts the failure, and so does a lost runner. A success that the commit already had then stands, although a reviewer has since dismissed an approval or asked for changes. New commits are not affected.
+- **An old commit keeps its result.** If the PR branch is moved back to a commit that passed, that success counts again until the new gate run posts. A push made with a workflow's own token may start no run at all.
+- **Someone who wrote part of a PR can approve it when another person pushed last.** Only the author and pusher of the head commit are excluded, as in GitHub's own last-push rule. Read who pushed the earlier commits before you count on one approval.
+- **The test and secret rules are heuristics.** They do not see a test disabled with a skip marker, a block comment or `assert True`, nor an unquoted secret (`PASSWORD=...` in a `.env` file). The AI review reads those lines.
 - **Partly tested.** The main path runs live on the test repo (see Test status). Review-triggered runs are confirmed for a bot's comment review only, not for an approval. Not yet confirmed: everything listed as not tested there.
 - **A security-owned change has merged with zero reviews.** [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47) changed `docs/security/` and merged with no review under the solo test ruleset (0 required approvals, Require review from Code Owners). Its author was the only code owner and the only collaborator, and the gate rated it low. Whether the single owner or the zero count let it through is not known (test T1 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md)). Until that test has run with a second maintainer, do not rely on this setup to hold a security-owned change for a human. A solo maintainer cannot meet the code-owner requirement at all.
 - **A PR can edit its own review trigger.** `pull_request_review` runs the PR's copy of the trigger file, and there is no `pull_request_review_target`. A PR that removes that trigger keeps its earlier check result until its next push, even if an approval is dismissed; Setup step 6 makes GitHub's own stale-approval dismissal and code-owner rule the backstop. CODEOWNERS on `.github/workflows/` and "Require review from Code Owners" on the ruleset make that edit visible and are meant to require security approval before merge. With one maintainer who is both the PR author and the only code owner, GitHub did not enforce that in a live test (see Test status).
@@ -115,6 +121,23 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **AI reasons are redacted, not filtered.** The gate replaces matches of the policy's secret patterns and any 32+ character opaque token in the AI reason with `[redacted]` in the check run and its cache marker, so a short or unusual secret quoted by the model can still show.
 - **Environments need a plan.** Environments with branch rules on private repos require a paid GitHub plan.
 - **Gate repo visibility.** The caller checks this repo out with the default token, so this repo must be public, the same as issue-factory.
+
+## Changes in v1.4.1
+
+Security fixes from a review of v1.4.0 (2026-12-24). Each gap below was shown with a script before it was closed.
+
+- **A bot's push needs one more approval.** A writer could push code with a workflow's token onto someone else's PR and approve it alone, because the log named only the bot.
+- **A merge can no longer land what the gate did not rate.** In a repo with merge commits, a PR with two merge bases could show a one-line diff and still add a workflow. An edit to a file that the default branch had renamed was rated at its old path. The gate now repeats the merge with git and fails the check when it touches a file the diff does not show.
+- **The gate rates against the default branch's current tip.** It used the PR's `base.sha`, which GitHub leaves behind when the branch moves, so a re-run could reuse an outdated rating. Setup now asks for up-to-date branches.
+- **An open fork PR on the same commit is seen.** The list of PRs for a commit leaves out open fork PRs, so the shared-commit rule missed them.
+- **More files that run code, define infrastructure or pin dependencies are rated.** Among them other CI systems, Git hooks, agent settings in any directory, build wrappers, OpenTofu files, Pipenv, PDM and NuGet files, and scanner settings.
+- **Removed tests are found in more layouts** (`*.test.ts`, `__tests__/`, `_spec.rb`, `Tests/`, `FooTest.java`), when renamed so that they no longer run, and when replaced by blank or commented lines.
+- **New high rules**: a symlink in place of a protected directory, a changed Git LFS pointer, and hidden Unicode control characters. Code with bare carriage returns no longer counts as one line.
+- **More secret formats**: JSON and dictionary keys, `SECRET_KEY`, temporary AWS keys, PGP keys, and GitHub, Anthropic and Slack tokens.
+- **The Dependabot prompt needs a Dependabot push for every commit**, not only for those the log mentions.
+- **The example caller holds the App ID itself.** Any writer can edit a repository variable, and with a wrong ID the gate cannot replace an older success.
+
+Upgrade: set the caller's pinned SHA to the release commit. Write the App ID into the caller in place of `vars.PR_RISK_APP_ID`, and turn on "Require branches to be up to date before merging". The policy changed, so expect one fresh AI rating per open PR. No permission or secret changes.
 
 ## Changes in v1.4.0
 
@@ -230,14 +253,15 @@ Live-tested on the public [integration fixture](https://github.com/DustyStudy/fa
 
 1. **Create the GitHub App** in the organisation or account that owns the target repos. Permissions: Checks read and write, Pull requests read (read and write if you set `ai_approves`), Contents read, Metadata read. No webhook. Install it on the target repos only.
 2. **Create the environment** `pr-risk-gate` in each target repo. Under deployment branches, allow only the default branch.
-3. **Store the secrets in the environment**, not as repository secrets: `PR_RISK_APP_KEY` (the App's private key) and `ANTHROPIC_API_KEY`. Store the App ID as the repository variable `PR_RISK_APP_ID`. Remove any repository secrets with these names.
+3. **Store the secrets in the environment**, not as repository secrets: `PR_RISK_APP_KEY` (the App's private key) and `ANTHROPIC_API_KEY`. The App ID goes into the caller (step 4), not into a repository variable: any writer can edit one. Remove any repository secrets with these names.
    The gate job sets `environment: pr-risk-gate` and reads both secrets by these names. The caller job passes both by name (`PR_RISK_APP_KEY: ${{ secrets.PR_RISK_APP_KEY }}`, `ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}`), and the gate job's environment supplies the values. No repository-level secret may exist with either name. Verified on the test repo: PR #36 rated low with an AI PASS and posted its check through the App.
 4. **Copy the workflows** to the target repo's default branch:
    - `examples/pr-trigger.yml` as `.github/workflows/pr-trigger.yml`.
-   - `examples/caller.yml` as `.github/workflows/pr-risk-gate.yml`. Replace the placeholder SHA with the full commit SHA of the gate release you have reviewed.
+   - `examples/caller.yml` as `.github/workflows/pr-risk-gate.yml`. Replace the placeholder SHA with the full commit SHA of the gate release you have reviewed, and `app_id` with your App's ID.
 5. **Add CODEOWNERS.** Copy `CODEOWNERS.example` to `.github/CODEOWNERS` and fill in the owners. List only security-owned paths, and give each a team of at least two people with write access, so that every author has a code owner other than themselves. A solo maintainer cannot meet this: with one person there is no GitHub-enforced human approval on security-owned changes, and the gate is not a substitute for it. Say so wherever you describe the repo's controls. A catch-all `*` owner makes every PR need a code owner's approval, so low-risk PRs could no longer merge without a human.
 6. **Add a branch ruleset** on the default branch:
    - Require status check `pr-risk-gate`, with its source pinned to the App.
+   - Require branches to be up to date before merging. GitHub starts no gate run when the default branch moves, so without this an earlier success stands even if the same PR would now undo a newer change.
    - Require your existing CI checks too. The gate does not replace tests.
    - Require approving reviews: **0**. The gate adds its count per tier (0, 1 or 2) on top. Whether GitHub enforces the next rule at a count of 0 is not verified (Known limits). If test T1 shows it does not, set this to **1**; a low-risk PR then needs one human too.
    - Require review from Code Owners. This is the GitHub-enforced human approval on security-owned paths, and the gate does not replace it.
