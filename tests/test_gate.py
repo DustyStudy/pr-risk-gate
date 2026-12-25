@@ -29,8 +29,9 @@ def pull(sha=HEAD, state="open", login="alice", number=7, base="main"):
             "base": {"ref": base}}
 
 
-def push(login="alice", after=HEAD, kind="push"):
-    return {"activity_type": kind, "ref": "refs/heads/feature", "after": after, "actor": {"login": login}}
+def push(login="alice", after=HEAD, kind="push", type=None):
+    type = type or ("Bot" if login.endswith("[bot]") else "User")
+    return {"activity_type": kind, "ref": "refs/heads/feature", "after": after, "actor": {"login": login, "type": type}}
 
 
 def rating(det="low", ai="low", verdict="PASS"):
@@ -255,7 +256,7 @@ class DependabotTests(unittest.TestCase):
         self.assertTrue(gate.is_dependabot(BOT_PR, [bot_commit()], [push(bot), push("alice", BASE)], HEAD))
         # Commits that all look like Dependabot's, as after a squash merge of an edited Dependabot PR into this branch.
         pushes = {"by a person": [push("mallory"), push(bot, OLD)], "below the head, by a person": [push(bot), push("mallory", OLD)],
-                  "of the head unknown": [push(bot, OLD)], "without an actor": [{"after": HEAD}], "none": []}
+                  "of the head unknown": [push(bot, OLD)], "below the head, unknown": [push(bot)], "without an actor": [{"after": HEAD}], "none": []}
         for name, activity in pushes.items():
             with self.subTest(push=name):
                 self.assertFalse(gate.is_dependabot(BOT_PR, [bot_commit(OLD), bot_commit()], activity, HEAD))
@@ -497,6 +498,7 @@ class CliTests(unittest.TestCase):
         code, _, calls = self.run_gate(pages)
         self.assertEqual(code, 0)
         self.assertEqual(calls[0][0][2:], ["repos/o/r/pulls/7"])  # the PR is fetched before anything else
+        # Every open PR, not commits/SHA/pulls: GitHub leaves open fork PRs out of that list.
         self.assertEqual(calls[1][0][2:], ["--paginate", "repos/o/r/pulls?state=open&per_page=100"])
         self.assertEqual([c[0][-1] for c in calls[3:7]], [
             f"repos/o/r/commits/{HEAD}", "repos/o/r/activity?ref=refs%2Fheads%2Ffeature&per_page=100"] + [
@@ -537,6 +539,24 @@ class CliTests(unittest.TestCase):
                 self.assertFalse(any("collaborators/bob/" in c[0][-1] for c in calls))
         # An older push by carol does not matter; only the push that set the head commit does.
         self.assertEqual(self.run_gate(both, activity=[push("dave"), push("carol", after=OLD)])[0], 0)
+
+    def test_run_bot_push_needs_one_more_approval(self):
+        # A writer can push through a workflow token and then approve: the log names the bot, not the writer.
+        one, two = json.dumps([review("bob", "APPROVED")]), json.dumps([review("bob", "APPROVED"), review("carol", "APPROVED")])
+        medium = rating("medium", "low")
+        self.assertEqual(self.run_gate(one, rating_data=medium)[0], 0)
+        for activity in ([push("github-actions[bot]")], [push("renovate[bot]"), push("dave")],
+                         [{"after": HEAD, "actor": {"login": "x"}}]):  # no type: treated as a bot
+            with self.subTest(activity=activity):
+                code, _, calls = self.run_gate(one, rating_data=medium, activity=activity)
+                body = json.loads(calls[-1][1])
+                self.assertEqual((code, body["output"]["title"]), (1, "medium risk: 1/2 approvals"))
+                self.assertIn("a bot pushed the head commit", body["output"]["summary"])
+                self.assertEqual(self.run_gate(two, rating_data=medium, activity=activity)[0], 0)
+                self.assertEqual(self.run_gate(two, activity=activity)[0], 1)  # high: 2 of 3
+        bot = [push("github-actions[bot]")]
+        self.assertEqual(self.run_gate(one, rating_data=rating("low", "low"), activity=bot)[0], 0)  # low still needs none
+        self.assertEqual(self.run_gate(one, rating_data=medium, activity=[push("dependabot[bot]")])[0], 0)
 
     def test_run_unknown_pusher_counts_no_approval(self):
         both = json.dumps([review("bob", "APPROVED"), review("carol", "APPROVED")])
@@ -703,7 +723,7 @@ class CliTests(unittest.TestCase):
     def test_is_dependabot_command_reads_every_page_and_defaults_to_false(self):
         argv = ["is-dependabot", "--repo", "o/r", "--pr", "7", "--sha", HEAD, "--base-sha", BASE, "--repo-dir", "."]
         pages = json.dumps([bot_commit(OLD)]) + json.dumps([bot_commit()])
-        pushed = json.dumps([push("dependabot[bot]")])
+        pushed = json.dumps([push("dependabot[bot]"), push("dependabot[bot]", OLD)])
         self.assertEqual(self.run_main(argv, [json.dumps(BOT_PR), pages, pushed])[:2], (0, "true\n"))
         mixed = json.dumps([bot_commit(OLD, author="alice")]) + json.dumps([bot_commit()])
         for outputs in ([json.dumps(BOT_PR), mixed, pushed], [json.dumps(BOT_PR), "not json"],
@@ -753,6 +773,73 @@ class CliTests(unittest.TestCase):
             gate.main(argv[:10] + argv[12:])  # --merge-base is required
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             gate.main(argv[:-2])  # --app-id is required
+
+
+class MergeBaseTests(unittest.TestCase):
+    """rated_merge_base on real repositories: the rated diff must show every file that a merge changes."""
+
+    def setUp(self):
+        self.FILES = {"n.md": "n\n", "tools/deploy.sh": "a\nb\nc\nd\ne\n"}
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.dir.cleanup)
+        self.git("init", "-q", "-b", "main")
+        self.root = self.commit(self.FILES)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.dir.name, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files, *parents):
+        """A commit of exactly these files; the parents default to HEAD's. Moves HEAD to it."""
+        self.git("rm", "-rfq", "--cached", "--ignore-unmatch", ".")
+        for path, text in files.items():
+            with open(os.path.join(self.dir.name, "blob"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            self.git("update-index", "--add", "--cacheinfo", f"100644,{self.git('hash-object', '-w', 'blob')},{path}")
+        head = self.git("commit-tree", self.git("write-tree"), "-m", "c", *[a for p in parents for a in ("-p", p)])
+        self.git("update-ref", "HEAD", head)
+        return head
+
+    def run_cli(self, base, head):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = gate.main(["merge-base", "--repo-dir", self.dir.name, "--base-sha", base, "--head-sha", head])
+        return code, out.getvalue().strip(), err.getvalue()
+
+    def test_ordinary_pr(self):
+        head = self.commit({**self.FILES, "x.py": "x\n"}, self.root)
+        self.assertEqual(self.run_cli(self.root, head), (0, self.root, ""))
+        moved = self.commit({**self.FILES, "other.md": "o\n"}, self.root)
+        self.assertEqual(self.run_cli(moved, head)[:2], (0, self.root))
+
+    def test_two_merge_bases_are_refused(self):
+        evil = {".github/workflows/x.yml": "on: push\n"}
+        e0 = self.commit({**self.FILES, **evil}, self.root)
+        m1 = self.commit({**self.FILES, **evil, "k.md": "k\n"}, e0)
+        m2 = self.commit(self.FILES, e0)
+        main = self.commit({**self.FILES, "k.md": "k\n"}, m1, m2)
+        head = self.commit({**self.FILES, **evil, "k.md": "k\n", "n.md": "typo\n"}, m1, m2)
+        code, out, err = self.run_cli(main, head)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("2 merge bases", err)
+        # Merging the default branch into the PR settles it, and the diff then shows the workflow.
+        fixed = self.commit({**self.FILES, **evil, "k.md": "k\n", "n.md": "typo\n"}, head, main)
+        self.assertEqual(self.run_cli(main, fixed)[:2], (0, main))
+
+    def test_edit_that_follows_a_rename_on_the_default_branch_is_refused(self):
+        head = self.commit({**self.FILES, "tools/deploy.sh": "a\nb\nc\nd\nevil\n"}, self.root)
+        main = self.commit({"n.md": "n\n", "ci/deploy.sh": self.FILES["tools/deploy.sh"]}, self.root)
+        code, _, err = self.run_cli(main, head)
+        self.assertEqual(code, 1)
+        self.assertIn("files that the PR's diff does not show", err)
+
+    def test_conflict_unrelated_history_and_unknown_commit_are_refused(self):
+        ours = self.commit({**self.FILES, "n.md": "ours\n"}, self.root)
+        theirs = self.commit({**self.FILES, "n.md": "theirs\n"}, self.root)
+        self.assertIn("conflicts", self.run_cli(ours, theirs)[2])
+        self.assertIn("0 merge bases", self.run_cli(ours, self.commit({"unrelated.md": "u\n"}))[2])
+        self.assertEqual(self.run_cli(ours, HEAD)[:2], (1, ""))
 
 
 class CheckNameTests(unittest.TestCase):

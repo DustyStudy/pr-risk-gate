@@ -158,7 +158,8 @@ jobs:
           state="$(jq -r '.state' <<<"$pr")"
           head="$(jq -r '.head.sha' <<<"$pr")"
           base_ref="$(jq -r '.base.ref' <<<"$pr")"
-          base_sha="$(jq -r '.base.sha' <<<"$pr")"
+          # Not the PR's .base.sha: GitHub leaves that behind when the default branch moves.
+          base_sha="$(gh api "repos/$REPO/git/ref/heads/$DEFAULT_BRANCH" --jq '.object.sha')"
           if [ "$state" != "open" ] || [ "$head" != "$HEAD_SHA" ]; then
             echo "::error::pr-risk-gate: the PR moved or closed"
             exit 1
@@ -168,7 +169,7 @@ jobs:
             exit 1
           fi
           if ! [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::pr-risk-gate: the PR's base SHA is missing or malformed"
+            echo "::error::pr-risk-gate: the default branch's SHA is missing or malformed"
             exit 1
           fi
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
@@ -184,14 +185,15 @@ jobs:
           persist-credentials: false
 
       # The diff (base...head) starts at the merge base, so the cached rating is bound to it: a base that
-      # moves under the PR re-rates it. No merge base fails the job, as risk.py would.
+      # moves under the PR re-rates it. Fails the job when that diff is not what a merge would land: no merge base or
+      # several, a conflict, or an edit that follows a rename on the default branch to another path.
       - name: Find the merge base
         id: mb
         if: ${{ steps.pr.outputs.merged != 'true' }}
         env:
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
-          merge_base="$(git -C target merge-base "$BASE_SHA" "$HEAD_SHA")"
+          merge_base="$(python3 gate/scripts/gate.py merge-base --repo-dir target --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA")"
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
 
       # A review does not change the diff, so reuse the rating stored on the head commit's check run.

@@ -66,6 +66,15 @@ def head_pushers(activity, head_sha):
     return None if not logins or "" in logins else logins
 
 
+def pushed_by_other_bot(activity, head_sha):
+    """True if anyone but a person or Dependabot moved the PR branch to head_sha. An actor without a type counts as a bot.
+
+    Any writer can push through a workflow token or another App, so the log then does not name whose code it is.
+    """
+    actors = [a.get("actor") or {} for a in activity if a.get("after") == head_sha]
+    return any(a.get("type") != "User" and a.get("login") != DEPENDABOT for a in actors)
+
+
 def with_write_access(logins, permission_of):
     """Logins for which permission_of(login) is write or higher. A failed lookup -> not counted."""
     ok = set()
@@ -132,13 +141,16 @@ def failures(rating, approvals_count, required):
     ]
 
 
-def decide(rating, approvals_count, policy, ai_approves="none"):
+def decide(rating, approvals_count, policy, ai_approves="none", extra=0):
     """-> (passed, final, required). Passes iff the AI verdict is PASS and the approvals are met.
 
     Up to the ai_approves tier, a PASS is the approval, so no human one is required.
+    extra is added on a tier that needs human approvals.
     """
     final = max_rank(rating["deterministic"]["risk"], rating["ai"]["risk"])
     required = 0 if ai_covers(rating, final, ai_approves) else policy["approvals"][final]
+    if required:
+        required += extra
     return not failures(rating, approvals_count, required), final, required
 
 
@@ -242,16 +254,12 @@ def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: F
     signs with Dependabot as its author, whoever edited the PR before. The activity log names who really pushed.
     """
     shas = {c.get("sha") for c in commits}
-    merges = {c["sha"]: c["parents"][0]["sha"] for c in commits
+    merges = {c["sha"] for c in commits
               if len(c.get("parents") or []) == 2 and c["parents"][0]["sha"] in shas and adds_nothing(c)}
     own = [c for c in commits if c.get("sha") not in merges]
-    tip = head_sha  # the newest commit that is not such a merge: Dependabot itself must have pushed it
-    while tip in merges:
-        tip = merges[tip]
     return (
-        head_pushers(activity, tip) == {DEPENDABOT}
-        and all((a.get("actor") or {}).get("login") == DEPENDABOT for a in activity
-                if a.get("after") in shas and a.get("after") not in merges)
+        # Every commit of its own, not only the head: one with no push in the log came from somewhere else.
+        bool(own) and all(head_pushers(activity, c.get("sha")) == {DEPENDABOT} for c in own)
         and (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
         and (pr.get("head") or {}).get("sha") == head_sha
         # The list is oldest first and stops at 250 commits, so a longer PR does not end on the head commit.
@@ -329,6 +337,33 @@ def merge_adds_nothing(repo_dir, commit, base_sha):
     return merged.returncode == 0 and actual.returncode == 0 and merged.stdout == actual.stdout != ""
 
 
+def rated_merge_base(repo_dir, base_sha, head_sha):
+    """The merge base the rated diff (base...head) starts from. GateFailure if merging can land what that diff leaves out.
+
+    With several merge bases git picks one for the diff, but the merge uses them all. And a merge follows renames made on
+    the default branch, so an edit can land on another path than the one that was rated.
+    """
+    def git(*args, ok=(0,)):
+        r = subprocess.run(["git", "-C", repo_dir, *args], check=False, capture_output=True)
+        if r.returncode not in ok:
+            raise subprocess.CalledProcessError(r.returncode, "git", stderr=r.stderr.decode("utf-8", "replace"))
+        return r
+
+    def changed(a, b):
+        out = git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", a, b, "--").stdout
+        return set(out.split(b"\0")) - {b""}
+
+    bases = git("merge-base", "--all", base_sha, head_sha, ok=(0, 1)).stdout.decode().split()
+    if len(bases) != 1:
+        raise GateFailure(f"the PR has {len(bases)} merge bases with the default branch: merge the default branch into it")
+    merged = git("merge-tree", "--write-tree", base_sha, head_sha, ok=(0, 1))
+    if merged.returncode:
+        raise GateFailure("the PR conflicts with the default branch: merge the default branch into it")
+    if not changed(base_sha, merged.stdout.decode().strip()) <= changed(bases[0], head_sha):
+        raise GateFailure("merging changes files that the PR's diff does not show: merge the default branch into it")
+    return bases[0]
+
+
 def load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -351,6 +386,16 @@ def cmd_cache_get(args):
     except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
         print(f"rating cache miss: {_cause(e)}", file=sys.stderr)
     return 0
+
+
+def cmd_merge_base(args):
+    try:
+        print(rated_merge_base(args.repo_dir, args.base_sha, args.head_sha))
+        return 0
+    except (GateFailure, OSError, subprocess.CalledProcessError) as e:
+        cause = e if isinstance(e, GateFailure) else (getattr(e, "stderr", "") or type(e).__name__).strip()
+        print(f"::error::pr-risk-gate: {cause}", file=sys.stderr)
+        return 1
 
 
 def cmd_dependabot(args):
@@ -404,7 +449,7 @@ def cmd_run(args):
         # Whoever authored or committed the head commit never approves it.
         pushers = commit_logins(gh_api([f"repos/{args.repo}/commits/{args.head_sha}"])[0])
         candidates = {a for a in approvers if a.lower() not in pushers}
-        notes = []
+        notes, extra = [], 0
         if candidates:
             # Whoever pushed the head commit never approves it either (GitHub's last-push rule, enforced here
             # so a low-risk PR can still need no human). Unknown pusher -> no approval counts (fail closed).
@@ -413,7 +458,8 @@ def cmd_run(args):
                 if head_ref:
                     ref = quote(f"refs/heads/{head_ref}", safe="")
                     pages = gh_api(["--paginate", f"repos/{args.repo}/activity?ref={ref}&per_page=100"])
-                    pushed_by = head_pushers([a for p in pages for a in p], args.head_sha)
+                    activity = [a for p in pages for a in p]
+                    pushed_by = head_pushers(activity, args.head_sha)
             except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:
                 print(f"push activity lookup failed: {_cause(e)}", file=sys.stderr)
             if pushed_by is None:
@@ -421,6 +467,10 @@ def cmd_run(args):
                 notes.append("the pusher of the head commit is unknown, so no approval counts")
             else:
                 candidates = {a for a in candidates if a.lower() not in pushed_by}
+                if pushed_by_other_bot(activity, args.head_sha):
+                    extra = 1
+                    notes.append("a bot pushed the head commit, so one of the approvers may be its author: "
+                                 "medium and high risk need one more approval")
         # Needs the App's Metadata read permission. `.permission` is the legacy level:
         # maintain is reported as write and triage as read.
         def permission_of(login):
@@ -439,7 +489,7 @@ def cmd_run(args):
             if objection:
                 ai_approves = "none"
                 notes.append(objection)
-        passed, final, required = decide(rating, len(approvers), policy, ai_approves)
+        passed, final, required = decide(rating, len(approvers), policy, ai_approves, extra)
         if ai_covers(rating, final, ai_approves):
             notes.append(f"approved by Claude (it may approve up to {ai_approves} risk)")
             # Before the check, so an approval that cannot be posted fails the check. Once per commit: the review
@@ -500,6 +550,12 @@ def main(argv=None):
     cache.add_argument("--merge-base", required=True, type=sha, help="merge base of the PR's base and head")
     cache.add_argument("--policy", default=DEFAULT_POLICY)
     cache.set_defaults(func=cmd_cache_get)
+
+    merge_base = sub.add_parser("merge-base")
+    merge_base.add_argument("--repo-dir", required=True, help="checkout with both commits; its files are not run")
+    merge_base.add_argument("--base-sha", required=True, type=sha, help="tip of the default branch")
+    merge_base.add_argument("--head-sha", required=True, type=sha)
+    merge_base.set_defaults(func=cmd_merge_base)
 
     dependabot = sub.add_parser("is-dependabot")
     dependabot.add_argument("--repo", required=True, type=repo)
