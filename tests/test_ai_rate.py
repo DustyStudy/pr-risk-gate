@@ -196,6 +196,16 @@ class AiRateTests(unittest.TestCase):
                 self.assertEqual(schema["properties"]["verdict"]["enum"], ["PASS", "CHANGES"] + ["MAJOR"] * allowed)
         self.assertFallback(self.rate(envelope({**OK, "verdict": "APPROVE"}), extra={"DEPENDABOT": "true"}), "invalid rating")
 
+    def test_bump_prompts_say_when_a_major_version_is_major(self):
+        # Without this text a major bump could get PASS, and Claude would approve it with no person.
+        for name in ("dependabot", "hashes"):
+            with open(os.path.join(ROOT, "prompts", name + ".md"), encoding="utf-8") as f:
+                prompt = f.read()
+            for text in ("third `verdict`, `MAJOR`", "never `PASS`", "When `CHANGES` and `MAJOR` both fit, it is `CHANGES`"):
+                self.assertIn(text, prompt, name)
+        # The gate vouches for all of a Dependabot PR, but only for the looked-up hashes of any other.
+        self.assertIn("anything other than a package whose new hashes the gate looked up moves to a new major version", prompt)
+
     def test_missing_dependabot_prompt_fails_closed(self):
         tree = os.path.join(self.dir.name, "tree")
         os.makedirs(os.path.join(tree, "scripts"))

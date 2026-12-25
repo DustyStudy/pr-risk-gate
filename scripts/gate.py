@@ -487,7 +487,7 @@ def cmd_run(args):
                 if pushed_by_other_bot(activity, args.head_sha):
                     extra = 1
                     notes.append("a bot pushed the head commit, so one of the approvers may be its author: "
-                                 "medium and high risk need one more approval")
+                                 "one more approval is needed wherever a person must approve")
         # Needs the App's Metadata read permission. `.permission` is the legacy level:
         # maintain is reported as write and triage as read.
         def permission_of(login):

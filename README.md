@@ -83,9 +83,11 @@ A new major version (for a 0.x package, a new minor one) can break things that o
 | covers the PR's tier | 1 |
 | does not cover it, or is `none` | the tier's count, at least 1 (high: 2) |
 
+One more is needed when a bot other than Dependabot pushed the head commit.
+
 Read the release notes, then approve the PR on GitHub. The usual rules for an approval apply: write access, on the head commit, and not from the PR's author or from the person who pushed that commit. "Update branch" makes you the one who pushed it, so your own approval then does not count. To update a Dependabot PR, comment `@dependabot rebase`, wait for the new commit, then approve.
 
-On any other PR `MAJOR` does not exist: Claude judges a major version bump there like any other change.
+On any other PR `MAJOR` does not exist: Claude judges a major version bump there like any other change. On a bump made by hand, Claude is told to use it only for packages whose hashes the gate checked, and to answer `CHANGES` on a new major version of anything else, such as an action or a container image. The gate itself does not enforce that split.
 
 ## Design
 

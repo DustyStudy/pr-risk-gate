@@ -10,6 +10,6 @@ The `verdict` is `CHANGES` if any of these is true:
 - the engine or language version the project supports changes;
 - the diff changes anything other than dependency versions, hashes, lockfile metadata and the comments next to them.
 
-This pull request can also get a third `verdict`, `MAJOR`. Use it when nothing above calls for `CHANGES` and a dependency moves to a new major version (for a 0.x package, a new minor version). It means that the only open point is the release notes, which a person must read before approving. Such a bump is never `PASS`. When `CHANGES` and `MAJOR` both fit, it is `CHANGES`. Name the package and both versions in `reason`.
+This pull request can also get a third `verdict`, `MAJOR`. Use it when nothing above calls for `CHANGES` and a dependency moves to a new major version (for a 0.x package, a new minor version). It means that the only open point is the release notes, which a person must read before approving. Such a bump is never `PASS`. When `CHANGES` and `MAJOR` both fit, it is `CHANGES`. Name the package and both versions in `reason`. The JSON reply may then hold `"verdict":"MAJOR"`.
 
 Changed `# via` comments, reordering and other lockfile formatting are not problems.
