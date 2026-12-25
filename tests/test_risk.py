@@ -11,39 +11,60 @@ sys.path.insert(0, SCRIPTS)
 
 import risk
 
-# Mirrors policy/policy.json (test_shipped_policy_matches keeps the path rules in sync).
+# Mirrors policy/policy.json (test_shipped_policy_matches keeps the path rules and secret patterns in sync).
 POLICY = {
     "size": {"medium_lines": 300, "high_lines": 1000, "medium_files": 10, "high_files": 30},
     "path_rules": [
-        {"risk": "high", "reason": "CI or workflow file", "globs": [".github/**"]},
+        {"risk": "high", "reason": "CI or workflow file",
+         "globs": [".github/**"]},
         {"risk": "high", "reason": "Git plumbing file",
          "globs": ["**/.gitmodules", "**/.gitattributes", "**/CODEOWNERS"]},
         {"risk": "high", "reason": "Infrastructure as code",
-         "globs": ["**/*.tf", "**/*.tfvars", "**/*.tf.json", "**/*.hcl"]},
+         "globs": ["**/*.tf", "**/*.tfvars", "**/*.tf.json", "**/*.hcl", "**/*.tofu", "**/*.tofu.json",
+                   "**/*.tfvars.json"]},
         {"risk": "high", "reason": "Auth, crypto, secrets, or IAM",
-         "globs": ["**/auth/**", "**/*auth*", "**/*auth*/**", "**/crypto/**", "**/secrets/**",
-                   "**/*iam*", "**/*iam*/**", "**/*kms*", "**/*kms*/**",
-                   "**/*security_group*", "**/*security_group*/**"]},
+         "globs": ["**/auth/**", "**/*auth*", "**/*auth*/**", "**/crypto/**", "**/secrets/**", "**/*iam*",
+                   "**/*iam*/**", "**/*kms*", "**/*kms*/**", "**/*security_group*", "**/*security_group*/**"]},
         {"risk": "high", "reason": "Code that CI or dev tooling runs",
-         "globs": ["**/Makefile", "**/GNUmakefile", "**/*.mk", "**/action.yml", "**/action.yaml",
-                   ".pre-commit-config.yaml", "**/conftest.py", "**/setup.py", "**/setup.cfg", "**/tox.ini",
-                   "**/noxfile.py", "**/build.rs", "**/gradlew", "**/gradle-wrapper.properties",
-                   ".devcontainer/**", ".devcontainer.json", ".vscode/tasks.json", ".claude/**", "**/.npmrc",
-                   "**/.yarnrc", "**/.yarnrc.yml", "**/bunfig.toml", "**/pip.conf", "**/uv.lock",
-                   "**/bun.lock", "**/bun.lockb", "**/composer.lock"]},
-        {"risk": "high", "reason": "Script that a workflow runs", "globs": ["ci/**", ".ci/**", "scripts/ci/**"]},
+         "globs": ["**/Makefile", "**/GNUmakefile", "**/*.mk", "**/action.yml", "**/action.yaml", "**/conftest.py",
+                   "**/setup.py", "**/setup.cfg", "**/tox.ini", "**/noxfile.py", "**/build.rs", "**/gradlew",
+                   "**/gradle-wrapper.properties", "**/.npmrc", "**/.yarnrc", "**/.yarnrc.yml", "**/bunfig.toml",
+                   "**/pip.conf", "**/uv.lock", "**/bun.lock", "**/bun.lockb", "**/composer.lock",
+                   "**/.pre-commit-config.yaml", "**/.devcontainer/**", ".devcontainer.json",
+                   "**/.vscode/tasks.json", "**/.claude/**", "**/.mcp.json", "**/.cursor/**", "**/.codex/**",
+                   "**/.gemini/**", "**/.agents/**", "**/gradlew.bat", "**/gradle-wrapper.jar", "**/mvnw",
+                   "**/mvnw.cmd", "**/.mvn/**", "**/.yarn/releases/**", "**/.yarn/plugins/**", "**/.pnpmfile.cjs",
+                   "**/.cargo/config", "**/.cargo/config.toml", "**/.husky/**", "**/.githooks/**", "**/lefthook.y*ml",
+                   "**/.lefthook.y*ml", "**/.envrc", "**/pytest.ini", "**/.gitleaks.toml", "**/.gitleaksignore",
+                   "**/.trivyignore*", "**/trivy.yaml", "**/.checkov.y*ml", "**/zizmor.yml", "**/renovate.json*",
+                   "**/.renovaterc*"]},
+        {"risk": "high", "reason": "Other CI system",
+         "globs": ["**/Jenkinsfile*", ".circleci/**", ".buildkite/**", ".teamcity/**", ".gitlab-ci.yml",
+                   ".travis.yml", "**/azure-pipelines*.y*ml", "bitbucket-pipelines.yml", ".drone.yml",
+                   ".woodpecker/**", ".woodpecker.yml", "**/buildspec*.y*ml", "**/cloudbuild.y*ml"]},
+        {"risk": "high", "reason": "Script that a workflow runs",
+         "globs": ["ci/**", ".ci/**", "scripts/ci/**"]},
         {"risk": "medium", "reason": "Dependency or build file",
-         "globs": ["**/package-lock.json", "**/package.json", "**/yarn.lock", "**/pnpm-lock.yaml",
-                   "**/poetry.lock", "**/pyproject.toml", "**/requirements*.txt", "**/Dockerfile*",
-                   "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile",
-                   "**/Gemfile.lock", "**/pom.xml", "**/*.gradle*"]},
+         "globs": ["**/package-lock.json", "**/package.json", "**/yarn.lock", "**/pnpm-lock.yaml", "**/poetry.lock",
+                   "**/pyproject.toml", "**/requirements*.txt", "**/Dockerfile*", "**/go.mod", "**/go.sum",
+                   "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock", "**/pom.xml", "**/*.gradle*",
+                   "**/npm-shrinkwrap.json", "**/pnpm-workspace.y*ml", "**/Pipfile", "**/Pipfile.lock", "**/pdm.lock",
+                   "**/requirements/*.txt", "**/requirements*.in", "**/constraints*.txt", "**/composer.json",
+                   "**/*.versions.toml", "**/Directory.*.props", "**/Directory.*.targets", "**/nuget.config",
+                   "**/packages.lock.json", "**/*.csproj", "**/*.Dockerfile", "**/Containerfile*",
+                   "**/docker-compose*.y*ml", "**/compose*.y*ml"]},
+        {"risk": "medium", "reason": "Tool or agent configuration",
+         "globs": ["**/jest.config.*", "**/vitest.config.*", "**/vite.config.*", "**/playwright.config.*",
+                   "**/webpack.config.*", "**/rollup.config.*", "**/babel.config.*", "**/eslint.config.*",
+                   "**/.eslintrc*", "**/Rakefile", "**/justfile", "**/Taskfile.y*ml", "**/gulpfile.*",
+                   "**/Gruntfile.*", "**/CLAUDE.md", "**/AGENTS.md", "**/GEMINI.md", "**/.cursorrules"]},
     ],
     "deleted_test_risk": "high",
     "secret_patterns": [
-        {"name": "AWS access key id", "regex": "AKIA[0-9A-Z]{16}"},
-        {"name": "private key block", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY-----"},
-        {"name": "generic token assignment",
-         "regex": "(?i)(api[_-]?key|secret|token|password)\\s*[:=]\\s*['\"][^'\"\\s]{12,}['\"]"},
+        {"name": "AWS access key id", "regex": "(AKIA|ASIA)[0-9A-Z]{16}"},
+        {"name": "private key block", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"},
+        {"name": "provider token", "regex": "gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|sk-ant-[A-Za-z0-9_-]{20}|xox[abeprs]-[A-Za-z0-9-]{10}"},
+        {"name": "generic token assignment", "regex": "(?i)(api[_-]?key|secret([_-]?(access[_-]?)?key)?|token|password)['\"]?\\s*[:=]\\s*['\"`][^'\"`\\s]{12,}['\"`]"},
     ],
 }
 
@@ -196,7 +217,29 @@ class ClassifyTest(unittest.TestCase):
 
     def test_shipped_policy_matches(self):
         with open(os.path.join(SCRIPTS, "..", "policy", "policy.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["path_rules"], POLICY["path_rules"])
+            shipped = json.load(f)
+        for key in ("path_rules", "secret_patterns"):
+            self.assertEqual(shipped[key], POLICY[key])
+
+    def test_equivalents_of_covered_files(self):
+        cases = {
+            "high": ["Jenkinsfile", ".circleci/config.yml", "azure-pipelines.yml", "pkg/a/.claude/settings.json", ".mcp.json",
+                     ".husky/pre-commit", "gradle/wrapper/gradle-wrapper.jar", "mvnw", ".yarn/releases/y.cjs", "pytest.ini",
+                     ".cargo/config.toml", "main.tofu", "prod.tfvars.json", "sub/.pre-commit-config.yaml", "renovate.json"],
+            "medium": ["npm-shrinkwrap.json", "Pipfile.lock", "requirements/prod.txt", "app.csproj", "api.Dockerfile",
+                       "docker-compose.yml", "jest.config.js", "CLAUDE.md"],
+            "low": ["docs/pipeline.md", "src/compose.py", "src/config.toml", "docs/claude.txt"],
+        }
+        for want, paths in cases.items():
+            for path in paths:
+                with self.subTest(path=path):
+                    self.assertEqual(classify([("A", path)])["risk"], want)
+
+    def test_symlink_at_a_protected_directory(self):
+        for path in (".claude", ".devcontainer", "ci", ".github", "src/secrets"):
+            with self.subTest(path=path):
+                self.assertEqual(classify([("A", path)])["risk"], "high")
+        self.assertEqual(classify([("A", "cicd")])["risk"], "low")
 
     def test_highest_floor_wins_and_reason_per_rule(self):
         r = classify([("M", "go.sum"), ("A", "a.tf"), ("A", "b.tf")])
@@ -233,14 +276,16 @@ class ClassifyTest(unittest.TestCase):
 
     def test_deleted_tests(self):
         for path in ("tests/test_a.py", "test/a.js", "pkg/tests/data.json", "src/test_util.py",
-                     "pkg/thing_test.go", "web/app.spec.ts"):
+                     "pkg/thing_test.go", "web/app.spec.ts", "src/foo.test.ts", "src/__tests__/a.js", "spec/foo_spec.rb",
+                     "Tests/X.swift", "Foo.Tests/Bar.cs", "app/tests.py", "app/FooTest.java"):
             with self.subTest(path=path):
                 r = classify([("D", path)])
                 self.assertEqual(r["risk"], "high")
                 self.assertEqual(r["reasons"], [f"deleted test file: {path}"])
         self.assertEqual(classify([("D", "src/app.py")])["risk"], "low")
         self.assertEqual(classify([("M", "tests/test_a.py")])["risk"], "low")
-        self.assertEqual(classify([("D", "src/contest/a.py")])["risk"], "low")
+        for path in ("src/contest/a.py", "src/Latest.java", "src/latest.py"):
+            self.assertEqual(classify([("D", path)])["risk"], "low")
 
     def test_deleted_test_risk_comes_from_policy(self):
         policy = dict(POLICY, deleted_test_risk="medium")
@@ -267,6 +312,41 @@ class ClassifyTest(unittest.TestCase):
         # a deleted test is reported once, as deleted
         self.assertEqual(classify([("D", t)], [], {"/dev/null": 9})["reasons"],
                          [f"deleted test file: {t}"])
+
+    def test_blank_or_commented_lines_do_not_replace_a_test(self):
+        t = "tests/test_a.py"
+        for filler in ("", "   ", "# assert x", "  // expect(x)"):
+            with self.subTest(filler=filler):
+                r = classify([("M", t)], [(t, i, filler) for i in range(1, 6)], {t: 5})
+                self.assertEqual(r["reasons"], [f"test file shrunk: {t}"])
+        # Removing only comments is not a shrunk test.
+        self.assertEqual(risk.classify([("M", t)], [], POLICY, {t: 5}, {t: 0})["risk"], "low")
+
+    def test_bare_carriage_returns_count_as_lines(self):
+        self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r" * 1500)])["risk"], "high")
+        self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r")])["lines"], 1)  # CRLF file
+
+    def test_hidden_unicode_is_high(self):
+        for char in ("\u202e", "\u2066", "\U000e0041"):
+            r = classify([("M", "a.js")], [("a.js", 3, f"x {char} y")])
+            self.assertEqual((r["risk"], r["reasons"]), ("high", ["hidden Unicode control character in a.js:3"]))
+        self.assertEqual(classify([("M", "a.md")], [("a.md", 1, "\u05e9\u05dc\u05d5\u05dd \U0001f468\u200d\U0001f469")])["risk"], "low")
+
+    def test_lfs_pointer_change_is_high(self):
+        r = classify([("M", "a.bin")], [("a.bin", 2, "oid sha256:" + "a" * 64)])
+        self.assertEqual((r["risk"], r["reasons"]), ("high", ["Git LFS pointer changed: a.bin"]))
+
+    def test_secret_shapes(self):
+        value = "v" * 20
+        hits = [f'"password": "{value}"', f"'api_key': '{value}'", f'SECRET_KEY = "{value}"', f'AWS_SECRET_ACCESS_KEY="{value}"',
+                f"token: `{value}`", "ASIA" + "Q" * 16, "ghp_" + "a" * 36, "sk-ant-" + "a" * 20,
+                "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"]
+        for text in hits:
+            with self.subTest(text=text):
+                self.assertEqual(classify([("M", "a")], [("a", 1, text)])["reasons"], ["possible secret in a:1"])
+        for text in ('"password": "short"', '"token_count": 1234567890123', '"secretName": "my-database-credentials"'):
+            with self.subTest(text=text):
+                self.assertEqual(classify([("M", "a")], [("a", 1, text)])["risk"], "low")
 
     def test_secret_hits_do_not_leak_the_value(self):
         token = "tok" + "9" * 20
@@ -305,6 +385,14 @@ class ParseTest(unittest.TestCase):
                          [("d", "tests/test_a.py"), ("R", "attic/a.txt")])
         self.assertEqual(risk.parse_name_status("R090\0tests/test_a.py\0tests/test_b.py\0"),
                          [("r", "tests/test_a.py"), ("R", "tests/test_b.py")])
+
+    def test_test_renamed_so_that_it_no_longer_runs(self):
+        for old, new, gone in (("tests/test_a.py", "tests/a.py.bak", True), ("tests/test_a.py", "tests/helpers.py", True),
+                               ("a_test.go", "a_test.go.bak", True), ("a.spec.ts", "a.spec.ts.txt", True),
+                               ("tests/test_a.py", "tests/unit/test_a.py", False), ("a.test.js", "a.test.ts", False),
+                               ("tests/data.json", "tests/data2.json", False)):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(risk.parse_name_status(f"R100\0{old}\0{new}\0")[0], ("d" if gone else "r", old))
 
     def test_raw_records_and_submodule_pointers(self):
         out = (":100644 100644 aaa bbb M\0a.py\0"
@@ -356,11 +444,13 @@ class ParseTest(unittest.TestCase):
             "@@ -1 +0,0 @@\n"
             "-bye\n"
         )
-        added, deleted = risk.parse_patch(out)
+        added, deleted, code = risk.parse_patch(out)
         self.assertEqual(added, [("a.py", 3, "new"), ("a.py", 9, "++ b/not-a-header"),
                                  ("a.py", 10, "last")])
         self.assertEqual(deleted, {"a.py": 2, "/dev/null": 1})
-        self.assertEqual(risk.parse_patch(""), ([], {}))
+        self.assertEqual(code, deleted)
+        self.assertEqual(risk.parse_patch(""), ([], {}, {}))
+        self.assertEqual(risk.parse_patch("+++ b/a\n@@ -1,3 +0,0 @@\n-x\n-\n-# y\n")[1:], ({"a": 3}, {"a": 1}))
 
     def test_unquote_git(self):
         cases = [
@@ -391,7 +481,7 @@ class ParseTest(unittest.TestCase):
             "-one\n"
             "-two\n"
         )
-        added, deleted = risk.parse_patch(out)
+        added, deleted, _ = risk.parse_patch(out)
         self.assertEqual((added, deleted), ([], {path: 2}))
         r = classify(risk.parse_name_status(f"M\0{path}\0"), added, deleted)
         self.assertEqual((r["risk"], r["reasons"]), ("high", [f"test file shrunk: {path}"]))
