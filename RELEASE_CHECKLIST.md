@@ -1,3 +1,17 @@
+# Release checklist: v1.6.0 (minor)
+
+From branch `feat/major-bump-approval` (PR 50), on top of v1.5.0 (`1040ab8`). One change, README "Changes in v1.6.0": a person's approval can clear a new major version. It loosens the gate. No setup, permission or secret changes. The prompts changed, so cached ratings are not reused.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | PASS | 165 unit tests pass or skip on Windows 11 (2 skipped); CI green on PR 50 at `07a9184` |
+| 2 | A Dependabot major bump gets `MAJOR`, fails with no approval and passes with one | PASS (live) | Fixture PR 91 at `07a9184` |
+| 3 | `MAJOR` is refused without the Dependabot or hashes prompt, and always needs a person | PASS (unit) | `tests/test_ai_rate.py`, `tests/test_gate.py`; a reviewer also ran `decide` over 360 combinations |
+| 4 | The prompts give the right verdict | PASS (offline) | 13 real and edited diffs, twice each, with the gate's model: 26 of 26. Not through the gate itself |
+| 5 | A major bump made by hand, and a tier `ai_approves` does not cover | OPEN | Not run live |
+| 6 | Security review | PASS | One Claude review and one Codex review (gpt-6-sol). Both found that one checked hash opened `MAJOR` for unchecked bumps in the same PR; fixed in `07a9184`, by the prompt only. The fix had no further independent review |
+| 7 | v1.6.0 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of PR 50; the fixture's caller moves from `07a9184` to it |
+
 # Release checklist: v1.5.0 (minor)
 
 From branch `feat/v1.5.0` (PR 46), on top of v1.4.1 (`ac4daf6`). README "Changes in v1.5.0" lists the three changes. No setup, permission or secret changes; the gate job may now also reach `pypi.org`. The prompts changed, so cached ratings are not reused.
