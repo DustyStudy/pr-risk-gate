@@ -2,8 +2,6 @@ import contextlib
 import io
 import json
 import os
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -384,7 +382,7 @@ class CliTests(unittest.TestCase):
     def run_gate(self, reviews_out, pr=None, head_prs=None, commit=None, perms=None, rating_data=None, activity=None,
                  extra=(), post_fails=False):
         """-> (exit code, stdout, gh calls).
-        Calls: PR, PRs on the head commit, reviews, head commit, one permission per candidate, check POST.
+        Calls: PR, open PRs, reviews, head commit, one permission per candidate, check POST.
         perms maps login -> permission (default write); the value "error" makes that lookup fail."""
         def route(cmd):
             path = cmd[-1]
@@ -405,7 +403,7 @@ class CliTests(unittest.TestCase):
                 return activity if isinstance(activity, str) else json.dumps([push()] if activity is None else activity)
             if path.endswith(f"commits/{HEAD}"):
                 return json.dumps(commit or {"author": {"login": "alice"}, "committer": {"login": "web-flow"}})
-            if f"commits/{HEAD}/pulls" in path:
+            if "/pulls?state=open&" in path:
                 return json.dumps(head_prs or [pull()])
             return json.dumps(pr or pull())
         rating_path = self.write("rating.json", rating_data) if rating_data else None
@@ -499,7 +497,7 @@ class CliTests(unittest.TestCase):
         code, _, calls = self.run_gate(pages)
         self.assertEqual(code, 0)
         self.assertEqual(calls[0][0][2:], ["repos/o/r/pulls/7"])  # the PR is fetched before anything else
-        self.assertIn(f"repos/o/r/commits/{HEAD}/pulls", calls[1][0][-1])
+        self.assertEqual(calls[1][0][2:], ["--paginate", "repos/o/r/pulls?state=open&per_page=100"])
         self.assertEqual([c[0][-1] for c in calls[3:7]], [
             f"repos/o/r/commits/{HEAD}", "repos/o/r/activity?ref=refs%2Fheads%2Ffeature&per_page=100"] + [
             f"repos/o/r/collaborators/{u}/permission" for u in ("bob", "carol")])
@@ -606,12 +604,39 @@ class CliTests(unittest.TestCase):
 
     def test_run_posts_nothing_on_a_merged_pr(self):
         # Merged during the run Claude's own approval started: a failing check there would be false.
-        code, _, calls = self.run_gate("[]", pr={**pull(state="closed"), "merged": True})
-        self.assertEqual((code, len(calls)), (0, 1))
-        # Another commit was merged, or into another branch, or "merged" is not exactly true: still fails.
-        for pr in ({**pull(state="closed", base="attacker"), "merged": True}, {**pull(sha=OLD, state="closed"), "merged": True}, {**pull(state="closed"), "merged": "true"}):
-            code, _, calls = self.run_gate("[]", pr=pr)
-            self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
+        at = {"merged_at": "2026-12-25T00:50:07Z"}
+        merged, other = {**pull(state="closed"), **at}, pull(number=9, sha=OLD)
+        code, _, calls = self.run_gate("[]", pr=merged, head_prs=[other])
+        self.assertEqual((code, len(calls)), (0, 2))
+        # Another commit was merged, or into another branch, or not at all, or the commit also heads an open PR.
+        for pr, still_open in (({**pull(state="closed", base="attacker"), **at}, other), ({**pull(sha=OLD, state="closed"), **at}, other),
+                               ({**pull(state="closed"), "merged_at": None}, other), (merged, pull(number=8))):
+            with self.subTest(pr=pr, still_open=still_open):
+                code, _, calls = self.run_gate("[]", pr=pr, head_prs=[still_open])
+                self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
+
+    def test_is_merged(self):
+        # For a run that starts just after the merge: GitHub attaches no PR to it.
+        argv = ["is-merged", "--repo", "o/r", "--sha", HEAD, "--base-ref", "main"]
+        merged = {**pull(state="closed"), "merged_at": "2026-12-25T00:50:07Z"}
+        other = json.dumps([pull(number=9, sha=OLD)])
+        for name, prs, still_open, want in (
+            ("merged", [merged], other, "true\n"),
+            ("no PR", [], other, "false\n"),
+            ("closed unmerged", [{**merged, "merged_at": None}], other, "false\n"),
+            ("merged elsewhere", [{**merged, "base": {"ref": "attacker"}}], other, "false\n"),
+            # The first lookup leaves out fork PRs, so only the list of open PRs shows this one. It is on page two.
+            ("the commit also heads an open PR", [merged], other + json.dumps([pull(number=8)]), "false\n"),
+        ):
+            with self.subTest(name):
+                code, out, calls = self.run_main(argv, [json.dumps(prs), still_open])
+                self.assertEqual((code, out), (0, want))
+                self.assertEqual([c[0][2:] for c in calls], [["--paginate", f"repos/o/r/commits/{HEAD}/pulls?per_page=100"],
+                                                             ["--paginate", "repos/o/r/pulls?state=open&per_page=100"]])
+        # A lookup that fails stops the step, so the job posts its failing check.
+        for outputs in ([json.dumps([merged]), "not json"], ["not json", other], [json.dumps([merged]), '{"message":"x"}']):
+            with self.subTest(outputs=outputs), self.assertRaises((ValueError, AttributeError)):
+                self.run_main(argv, outputs)
 
     def test_verdict_posted_file_only_after_the_verdict_is_posted(self):
         # The workflow's failure step skips when this file exists, so a failing verdict is not overwritten.
@@ -760,40 +785,19 @@ class AiApprovesWorkflowTests(unittest.TestCase):
         names = [s.split("\n")[0] for s in steps]
         rest = steps[names.index("Resolve the PR's current base") + 1:]
         self.assertEqual(len(rest), 13)
-        self.assertIn("""[ "$head" = "$HEAD_SHA" ] && [ "$base_ref" = "$DEFAULT_BRANCH" ]; then\n""", "".join(steps))
         for step in rest:
             with self.subTest(step.split("\n")[0]):
                 # hit is unset when the cache step is skipped.
                 self.assertRegex(step, r"\n        if: (\$\{\{ steps\.pr\.outputs\.merged != 'true' \}\}|"
                                        r"steps\.cache\.outputs\.hit == '(true|false)'|\$\{\{ \(failure\(\) .*)\n")
 
-    @unittest.skipUnless(shutil.which("jq"), "needs jq")
-    def test_merged_filter(self):
-        # GitHub attaches no PR to a run whose PR has merged, so the workflow looks the commit up instead.
+    def test_a_run_without_a_pr_asks_gate_py_and_a_failed_job_always_posts(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
         with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
-            workflow = f.read()
-        self.assertEqual(workflow.count("""/commits/$HEAD_SHA/pulls?per_page=100" | jq -e "$MERGED_FILTER" >/dev/null; then\n"""), 2)
-        jq_filter = re.search(r"\n      MERGED_FILTER: >-\n        (.+)\n", workflow)[1]
-
-        def pr(state="closed", merged_at="2026-12-25T00:50:07Z", sha=HEAD, base="main"):
-            return {"state": state, "merged_at": merged_at, "head": {"sha": sha}, "base": {"ref": base}}
-
-        still_open = pr(state="open", merged_at=None)
-        for name, prs, merged in (
-            ("merged", [pr()], True),
-            ("merged, and another commit's PR is open", [pr(), {**still_open, "head": {"sha": OLD}}], True),
-            ("no PR", [], False),
-            ("open", [still_open], False),
-            ("closed unmerged", [pr(merged_at=None)], False),
-            ("merged elsewhere", [pr(base="attacker")], False),
-            ("another commit was merged", [pr(sha=OLD)], False),
-            ("the commit also heads an open PR", [pr(), still_open], False),
-        ):
-            with self.subTest(name):
-                p = subprocess.run(["jq", "-e", jq_filter], input=json.dumps(prs), capture_output=True, text=True, check=False,
-                                   env={**os.environ, "HEAD_SHA": HEAD, "DEFAULT_BRANCH": "main"})
-                self.assertEqual((p.returncode, p.stdout.strip()), (0, "true") if merged else (1, "false"), p.stderr)
+            steps = f.read().split("\n      - name: ")
+        base = next(s for s in steps if s.startswith("Resolve the PR's current base"))
+        self.assertLess(base.index("gate.py is-merged"), base.index("no pull request is attached"))
+        self.assertEqual(sum("is-merged" in s for s in steps), 1)  # not in the last step: a fork run must post its failure
 
 
 class EgressTests(unittest.TestCase):

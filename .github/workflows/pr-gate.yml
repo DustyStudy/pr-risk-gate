@@ -57,9 +57,6 @@ jobs:
       PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      # For the PRs of HEAD_SHA: true if one was merged into the default branch and none is still open.
-      MERGED_FILTER: >-
-        [.[] | select(.head.sha == env.HEAD_SHA)] | any(.merged_at and .base.ref == env.DEFAULT_BRANCH) and all(.state != "open")
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -140,27 +137,28 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           # GitHub attaches only open PRs to a run, so a run that starts just after the merge has none.
-          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
-            if gh api "repos/$REPO/commits/$HEAD_SHA/pulls?per_page=100" | jq -e "$MERGED_FILTER" >/dev/null; then
+          pr='{}'
+          if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            pr="$(gh api "repos/$REPO/pulls/$PR_NUMBER")"
+          fi
+          # Merged while this run was starting: nothing left to gate, and a failing check would be false.
+          # A failed lookup fails the job.
+          if [ "$(jq -r '.merged' <<<"$pr")" != "false" ]; then
+            merged="$(python3 gate/scripts/gate.py is-merged --repo "$REPO" --sha "$HEAD_SHA" --base-ref "$DEFAULT_BRANCH")"
+            if [ "$merged" = "true" ]; then
               echo "::notice::pr-risk-gate: the PR is already merged"
               echo "merged=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+          fi
+          if [ "$pr" = '{}' ]; then
             echo "::error::pr-risk-gate: no pull request is attached to this workflow run"
             exit 1
           fi
-          pr="$(gh api "repos/$REPO/pulls/$PR_NUMBER")"
           state="$(jq -r '.state' <<<"$pr")"
           head="$(jq -r '.head.sha' <<<"$pr")"
           base_ref="$(jq -r '.base.ref' <<<"$pr")"
           base_sha="$(jq -r '.base.sha' <<<"$pr")"
-          # Merged while this run was starting: nothing left to gate, and a failing check would be false. Only for the
-          # default branch: a commit merged elsewhere can still head an open PR, whose older success must not stand.
-          if [ "$(jq -r '.merged' <<<"$pr")" = "true" ] && [ "$head" = "$HEAD_SHA" ] && [ "$base_ref" = "$DEFAULT_BRANCH" ]; then
-            echo "::notice::pr-risk-gate: the PR is already merged"
-            echo "merged=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [ "$state" != "open" ] || [ "$head" != "$HEAD_SHA" ]; then
             echo "::error::pr-risk-gate: the PR moved or closed"
             exit 1
@@ -326,17 +324,13 @@ jobs:
       # Skipped when this run posted its verdict (a failing verdict also fails the job), so the verdict and
       # its rating marker stay newest. Also skipped when the App's newest check already fails. Checks from
       # any other app are ignored, so a fake failure cannot suppress this one.
-      # Skipped too when the commit is merged, as above; a failed lookup posts the failure.
+      # Not skipped for a merged commit: a fork PR on the same commit reaches this step too.
       # If the token could not be minted, this step fails too: nothing but the App may post the check.
       - name: Fail the check if the job failed or was cancelled before a verdict
         if: ${{ (failure() || cancelled()) && steps.verdict.outputs.posted != 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
-          if gh api "repos/$REPO/commits/$HEAD_SHA/pulls?per_page=100" | jq -e "$MERGED_FILTER" >/dev/null; then
-            echo "::notice::pr-risk-gate: the PR is already merged"
-            exit 0
-          fi
           latest="$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?check_name=pr-risk-gate&per_page=100" \
             | jq -r --arg app "$APP_ID" \
               '[.check_runs[] | select((.app.id | tostring) == $app)] | max_by(.id) | .conclusion' || true)"

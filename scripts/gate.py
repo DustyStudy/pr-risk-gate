@@ -262,13 +262,15 @@ def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: F
     )
 
 
-def already_merged(pr, head_sha, base_ref):
-    """True if this commit was merged into base_ref: nothing is left to gate, and a failing check would be false.
+def already_merged(prs, open_prs, head_sha, base_ref):
+    """True if one of prs merged this commit into base_ref: nothing is left to gate, and a failing check would be false.
 
-    Merged into any other branch does not count: the same commit can still head an open PR into base_ref.
+    Not while the commit heads an open PR: the older success on it must not stand there. After a squash merge that PR
+    can still bring the change in again.
     """
-    return (pr.get("merged") is True and (pr.get("head") or {}).get("sha") == head_sha
-            and (pr.get("base") or {}).get("ref") == base_ref)
+    return (any(p.get("merged_at") and (p.get("head") or {}).get("sha") == head_sha
+                and (p.get("base") or {}).get("ref") == base_ref for p in prs)
+            and not any((p.get("head") or {}).get("sha") == head_sha for p in open_prs))
 
 
 def shared_commit_failure(open_prs, head_sha):
@@ -302,6 +304,11 @@ def gh_api(args, body=None):
         pages.append(doc)
         out = out[end:].lstrip()
     return pages
+
+
+def list_open_prs(repo):
+    """Every open PR. Asking for the PRs of one commit (commits/SHA/pulls) leaves out open PRs from forks."""
+    return [p for page in gh_api(["--paginate", f"repos/{repo}/pulls?state=open&per_page=100"]) for p in page]
 
 
 def merge_adds_nothing(repo_dir, commit, base_sha):
@@ -359,6 +366,13 @@ def cmd_dependabot(args):
     return 0
 
 
+def cmd_is_merged(args):
+    # No error handling: a failed lookup must fail the step, and the job then posts a failing check.
+    prs = [p for page in gh_api(["--paginate", f"repos/{args.repo}/commits/{args.sha}/pulls?per_page=100"]) for p in page]
+    print("true" if already_merged(prs, list_open_prs(args.repo), args.sha, args.base_ref) else "false")
+    return 0
+
+
 def cmd_run(args):
     try:  # resolve the name first so the failure check below can always be posted
         check_name = load_json(args.policy)["check_name"]
@@ -366,7 +380,8 @@ def cmd_run(args):
         check_name = DEFAULT_CHECK_NAME
     try:
         pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
-        if already_merged(pr, args.head_sha, args.base_ref):
+        open_prs = list_open_prs(args.repo)
+        if already_merged([pr], open_prs, args.head_sha, args.base_ref):
             print("the PR is already merged: no check posted")
             return 0
         if pr.get("state") != "open" or (pr.get("head") or {}).get("sha") != args.head_sha:
@@ -376,8 +391,7 @@ def cmd_run(args):
         base = (pr.get("base") or {}).get("ref")
         if base != args.base_ref:  # a pass here must not be reusable for a PR into another base
             raise GateFailure(f"PR targets {base}, not the default branch")
-        pages = gh_api(["--paginate", f"repos/{args.repo}/commits/{args.head_sha}/pulls?per_page=100"])
-        reason = shared_commit_failure([p for page in pages for p in page], args.head_sha)
+        reason = shared_commit_failure(open_prs, args.head_sha)
         if reason:
             raise GateFailure(reason)
         policy, rating = load_json(args.policy), load_json(args.rating)
@@ -491,6 +505,12 @@ def main(argv=None):
     dependabot.add_argument("--base-sha", required=True, type=sha, help="the PR's base commit, on the default branch")
     dependabot.add_argument("--repo-dir", required=True, help="checkout with both commits; its files are not run")
     dependabot.set_defaults(func=cmd_dependabot)
+
+    merged = sub.add_parser("is-merged")
+    merged.add_argument("--repo", required=True, type=repo)
+    merged.add_argument("--sha", required=True, type=sha)
+    merged.add_argument("--base-ref", required=True)
+    merged.set_defaults(func=cmd_is_merged)
 
     run = sub.add_parser("run")
     run.add_argument("--repo", required=True, type=repo)

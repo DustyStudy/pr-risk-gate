@@ -98,7 +98,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Approvals count only from people with write access.** An approval counts only if it is the reviewer's latest submitted review, is on the current head commit, is not from the PR author, the head commit's author or committer, or whoever pushed the head commit, is not from a bot, and comes from a user whose repository permission is admin, maintain or write.
 - **A reply in a review thread counts as a new review.** GitHub records a comment reply as a COMMENTED review, so a reviewer who approves and then replies "thanks" loses the approval until they approve again. This is stricter than GitHub's own branch protection, on purpose.
 - **Fail closed.** A rule error posts a failing check. A missing API key rates the PR high.
-- **Same-repository PRs only, into the default branch only.** Fork PRs are refused, and so are runs with no PR attached and PRs into other branches.
+- **Same-repository PRs only, into the default branch only.** Fork PRs are refused, and so are PRs into other branches and runs with no PR attached, unless their commit is already merged.
 - **A commit that heads more than one open PR is refused.** Otherwise one PR's approvals could satisfy another PR on the same commit.
 - **Cancellation still posts a failure.** A writer who cancels a run cannot leave an earlier success standing.
 
@@ -127,7 +127,8 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 
 - **"Update branch" keeps Dependabot's prompt.** The gate accepts a merge of the default branch on a Dependabot PR when git, repeating the merge, gets exactly the same files. See [Dependabot PRs](#dependabot-prs).
 - **Package hashes are checked against PyPI and npm.** When every hash a PR adds is published for its release, Claude is told so and no longer refuses the PR because a diff cannot show it. See [Bumps made by hand](#bumps-made-by-hand).
-- **No false failure on a merged PR.** Merging while the run started by Claude's own approval was still going left a red `pr-risk-gate` check on the merged commit. The gate now posts nothing once that commit is merged into the default branch, including when GitHub no longer attaches the merged PR to the run.
+- **No false failure on a merged PR.** Merging while the run started by Claude's own approval was still going left a red `pr-risk-gate` check on the merged commit. The gate now posts nothing once that commit is merged into the default branch, including when GitHub no longer attaches the merged PR to the run. A commit that also heads an open PR still gets its check.
+- **A fork PR on a shared commit is now seen.** GitHub leaves open fork PRs out of the list the shared-commit rule used, so a success could also stand on a fork PR with the same commit. The gate now reads the full list of open PRs.
 
 Upgrade: set the caller's pinned SHA to the release commit. The prompts changed, so expect one fresh AI rating per open PR. No setup, permission or secret changes. The gate job may now also reach `pypi.org`.
 
