@@ -18,7 +18,8 @@ AI_NO_ANSWER = ("AI rating unavailable", "AI rating disabled")
 DEPENDABOT = "dependabot[bot]"
 TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
-SECRET_REASON = "possible secret in "  # how risk.py starts the reason for a secret_patterns hit
+# How risk.py starts the reasons that Claude's PASS never covers.
+NOT_FOR_AI = ("possible secret in ", "submodule pointer changed: ", "Git LFS pointer changed: ")
 DEFAULT_CHECK_NAME = "pr-risk-gate"  # used when the policy file cannot be read; matches policy.check_name
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 # What gh_api itself raises: gh failed, gh missing, or output that is not JSON.
@@ -69,6 +70,7 @@ def pushed_by_other_bot(activity, head_sha):
     """True if anyone but a person or Dependabot moved the PR branch to head_sha. An actor without a type counts as a bot.
 
     Any writer can push through a workflow token or another App, so the log then does not name whose code it is.
+    A deploy key or a personal token shows as the person it belongs to and cannot be told apart (README, Known limits).
     """
     actors = [a.get("actor") or {} for a in activity if a.get("after") == head_sha]
     return any(a.get("type") != "User" and a.get("login") != DEPENDABOT for a in actors)
@@ -104,11 +106,12 @@ def ai_verdict(rating):
 def ai_covers(rating, final, ai_approves):
     """True when Claude's PASS stands in for the human approvals: final is at or below the ai_approves tier.
 
-    Never for a possible secret: a merge publishes it, and a PASS cannot take that back.
+    Never for a possible secret: a merge publishes it, and a PASS cannot take that back. Nor for a pointer to content
+    that is not in the diff, because Claude has not seen it.
     """
     return (ai_approves != "none" and ai_verdict(rating) == "PASS"
             and RANKS.index(final) <= RANKS.index(ai_approves)
-            and not any(str(r).startswith(SECRET_REASON) for r in rating["deterministic"].get("reasons") or []))
+            and not any(str(r).startswith(NOT_FOR_AI) for r in rating["deterministic"].get("reasons") or []))
 
 
 def ai_dismissed(reviews, head_sha, app_login):

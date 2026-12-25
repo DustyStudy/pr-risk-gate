@@ -8,13 +8,20 @@ import sys
 LEVELS = ["low", "medium", "high"]
 # Compared in lower case, like the path rules.
 TEST_DIR_GLOBS = ["**/tests/**", "**/test/**", "**/__tests__/**", "**/*.tests/**"]
-TEST_NAME_GLOBS = ["**/test_*.py", "**/tests.py", "**/*_test.*", "**/*_spec.*", "**/*.spec.*", "**/*.test.*"]
+SPEC_GLOBS = [f"**/*_spec.{ext}" for ext in ("rb", "lua", "cr", "js", "jsx", "ts", "tsx")]  # not openapi_spec.yaml
+TEST_NAME_GLOBS = ["**/test_*.py", "**/tests.py", "**/*_test.*", *SPEC_GLOBS, "**/*.spec.*", "**/*.test.*"]
 # Case matters here: Latest.java is not a test.
 TEST_CASED_GLOBS = [f"**/*{suffix}.{ext}" for suffix in ("Test", "Tests") for ext in ("java", "kt", "cs", "swift", "php")]
+# Names that one runner picks up alike. A test renamed out of its group may no longer run.
+TEST_NAME_GROUPS = [["**/test_*.py", "**/*_test.py", "**/tests.py"], ["**/*.spec.*", "**/*.test.*"], ["**/*_test.*"], SPEC_GLOBS,
+                    TEST_CASED_GLOBS]
 JS_EXTENSIONS = ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts")
 COMMENT_STARTS = ("#", "//", "/*")
-# Bidirectional controls and Unicode tag characters: what a person sees is not what runs, or what the AI reads.
-HIDDEN = re.compile("[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+# "#" starts an attribute, a directive or a private field here: #[test], #include. In PHP only "#[" does.
+HASH_IS_CODE = (*JS_EXTENSIONS, "rs", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "swift", "m", "mm")
+# Bidirectional controls, Unicode tag characters, and line ends that git does not know but JavaScript or YAML does:
+# what a person sees is not what runs, or what the AI reads.
+HIDDEN = re.compile("[\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
 LFS_OID = re.compile(r"oid sha256:[0-9a-f]{64}\s*")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -37,27 +44,41 @@ def is_test_name(path):
             or any(match_glob(path, g) for g in TEST_CASED_GLOBS))
 
 
+def in_test_dir(path):
+    return any(match_glob(path.lower(), g) for g in TEST_DIR_GLOBS)
+
+
 def is_test_path(path):
-    return is_test_name(path) or any(match_glob(path.lower(), g) for g in TEST_DIR_GLOBS)
+    return is_test_name(path) or in_test_dir(path)
 
 
 def still_a_test(old, new):
     """False if a test renamed from old to new may no longer run: it left the test paths, or its name stopped matching."""
     if not is_test_path(new) or (is_test_name(old) and not is_test_name(new)):
         return False
-    a, b = (p.lower().rpartition(".")[2] for p in (old, new))
-    return a == b or (a in JS_EXTENSIONS and b in JS_EXTENSIONS)
+    a, b = (p.lower().rpartition(".")[2].replace("yaml", "yml") for p in (old, new))
+    if a != b and not (a in JS_EXTENSIONS and b in JS_EXTENSIONS):
+        return False
+    groups = [group for group in TEST_NAME_GROUPS if any(match_glob(old, g) for g in group)]
+    # FooTest.java runs only from the test tree. The other names run wherever they are.
+    if TEST_CASED_GLOBS in groups and in_test_dir(old) and not in_test_dir(new):
+        return False
+    return not groups or any(match_glob(new, g) for group in groups for g in group)
 
 
-def is_code(text):
+def is_code(text, path):
     """False for a blank or commented-out line. shortcut: block comments and skip markers count as code; the AI sees them."""
-    return bool(text.strip()) and not text.lstrip().startswith(COMMENT_STARTS)
+    text, ext = text.strip(), path.rpartition(".")[2].lower()
+    if text.startswith("#") and (ext in HASH_IS_CODE or (ext == "php" and text.startswith("#["))):
+        return True
+    return bool(text) and not text.startswith(COMMENT_STARTS)
 
 
-def classify(changes, added_lines, policy, deleted=None, deleted_code=None):
+def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undone=()):
     """changes: [(status, path)], added_lines: [(path, lineno, text)], deleted: {path: deleted line count}.
 
     deleted_code is deleted without blank and commented-out lines (default: the same counts).
+    undone: paths that a commit of the PR changes and the PR as a whole does not.
     """
     deleted = deleted or {}
     deleted_code = deleted if deleted_code is None else deleted_code
@@ -71,6 +92,11 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None):
             more = f" (+{len(hits) - 1} more)" if len(hits) > 1 else ""
             floors.append((rule["risk"], f"{rule['reason']}: {hits[0]}{more}"))
 
+        # The diff hides these. If the default branch moves to a commit of this PR, what is undone here is undone there.
+        hidden = [p for p in undone if any(match_glob(p.lower(), g.lower()) for g in rule["globs"])]
+        if hidden:
+            floors.append((rule["risk"], f"changed and undone inside the PR: {hidden[0]}"))
+
     # A submodule pointer bump pulls in code the diff does not show: a supply-chain change.
     for path in (p for s, p in changes if s == "G"):
         floors.append(("high", f"submodule pointer changed: {path}"))
@@ -78,8 +104,10 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None):
     for path in (p for s, p in changes if s in ("D", "d", "T") and is_test_path(p)):
         floors.append((policy["deleted_test_risk"], f"deleted test file: {path}"))
     # A test gutted in place (or while renamed) is as good as deleted. Blank or commented lines do not make up for it.
+    # Both counts: a line that looks like a comment can switch a test on, like "// Output:" in a Go example.
     for path in dict.fromkeys(p for s, p in changes if s in ("M", "R") and is_test_path(p)):
-        if deleted_code.get(path, 0) > sum(1 for a in added_lines if a[0] == path and is_code(a[2])):
+        added = [a[2] for a in added_lines if a[0] == path]
+        if deleted.get(path, 0) > len(added) or deleted_code.get(path, 0) > sum(is_code(a, path) for a in added):
             floors.append((policy["deleted_test_risk"], f"test file shrunk: {path}"))
 
     # A rename is one changed file: its source ("r"/"d") counts for path rules, not for size.
@@ -173,7 +201,7 @@ def parse_patch(out):
                 new -= 1
             elif line.startswith("-") and old:
                 deleted[path] = deleted.get(path, 0) + 1
-                deleted_code[path] = deleted_code.get(path, 0) + is_code(line[1:])
+                deleted_code[path] = deleted_code.get(path, 0) + is_code(line[1:], path)
                 old -= 1
             elif not line.startswith("\\"):
                 raise ValueError("unexpected line inside diff hunk")
@@ -190,6 +218,16 @@ def parse_patch(out):
     if old or new:
         raise ValueError("truncated diff hunk")
     return added, deleted, deleted_code
+
+
+def undone_paths(base, head, changes):
+    """Paths that some commit of base..head changes, but that are not in changes. A merge counts only what it settles itself."""
+    r = subprocess.run(["git", "log", "-c", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                        "--ignore-submodules=none", f"{base}..{head}", "--"], capture_output=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError("git log failed")
+    seen = {p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p}
+    return sorted(seen - {p for _, p in changes})
 
 
 def git_diff(*args):
@@ -218,7 +256,7 @@ def main():
         rng = f"{a.base}...{a.head}"
         changes = parse_name_status(git_diff("--raw", "-M", "-z", rng))
         added, deleted, deleted_code = parse_patch(git_diff("-U0", "-M", rng))
-        result = classify(changes, added, policy, deleted, deleted_code)
+        result = classify(changes, added, policy, deleted, deleted_code, undone_paths(a.base, a.head, changes))
     # Fail closed: any git, policy or parse error fails the gate with one stderr line and exit 1.
     # A policy file of the wrong shape can raise almost anything, so the catch stays broad.
     except Exception as error:  # noqa: BLE001
