@@ -8,6 +8,7 @@
 /.github/         @DustyStudy
 /scripts/gate.py  @DustyStudy
 /scripts/risk.py  @DustyStudy
+/scripts/hashes.py  @DustyStudy
 /policy/          @DustyStudy
 /prompts/         @DustyStudy
 

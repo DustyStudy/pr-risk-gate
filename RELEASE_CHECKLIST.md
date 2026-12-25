@@ -1,3 +1,17 @@
+# Release checklist: v1.5.0 (minor)
+
+From branch `feat/v1.5.0` (PR 46), on top of v1.4.1 (`ac4daf6`). README "Changes in v1.5.0" lists the three changes. No setup, permission or secret changes; the gate job may now also reach `pypi.org`. The prompts changed, so cached ratings are not reused.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Unit tests, lint and CI | PASS | 161 unit tests pass or skip on Windows 11 (2 skipped); CI green on PR 46 at `a21bb6c` |
+| 2 | Hashes that PyPI publishes are verified, and a wrong one is refused | PASS (live) | Fixture PRs 101 and 102 at `a21bb6c` |
+| 3 | The same check against npm | PASS (live) | Fixture PR 103 at `a21bb6c`: a correct hash only; a wrong npm hash is covered by unit tests |
+| 4 | "Update branch" on a Dependabot PR keeps its prompt, and so does a rebase | PASS (live) | Fixture PRs 88 and 90 at `a21bb6c` |
+| 5 | A merge while the gate starts leaves no red check | PASS (live) | Fixture PR 90 at `a21bb6c` |
+| 6 | Security review | PASS | Independent Claude reviews and two Codex reviews (gpt-6-sol) of the three changes, then a Claude review of the build that includes v1.4.1: nothing Medium or above. Its two Low findings are fixed in `a21bb6c`, and the reviewer confirmed the fixes. Codex did not see that build |
+| 7 | v1.5.0 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of PR 46; the fixture's caller moves from `a21bb6c` to it |
+
 # Release checklist: v1.4.1 (patch)
 
 From `main` at `45df20a` (squash of PR 48). Ships the fixes from a security review of v1.4.0 (PRs 47 and 48, README "Changes in v1.4.1"). No permission or secret changes. The policy changed, so cached ratings are not reused.

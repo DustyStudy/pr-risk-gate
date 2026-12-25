@@ -26,7 +26,7 @@ def review(login, state, commit=HEAD, at="2026-01-01T00:00:00Z", type="User", as
 
 def pull(sha=HEAD, state="open", login="alice", number=7, base="main"):
     return {"number": number, "state": state, "head": {"sha": sha, "ref": "feature"}, "user": {"login": login},
-            "base": {"ref": base}}
+            "base": {"ref": base, "repo": {"full_name": "o/r"}}}
 
 
 def push(login="alice", after=HEAD, kind="push", type=None):
@@ -151,10 +151,10 @@ class DecideTests(unittest.TestCase):
 
 class SharedCommitTests(unittest.TestCase):
     def test_only_open_prs_with_this_head_count(self):
-        others = [pull(state="closed", number=8), pull(sha=OLD, number=9)]
-        self.assertIsNone(gate.shared_commit_failure([], HEAD))
-        self.assertIsNone(gate.shared_commit_failure([pull(), *others], HEAD))
-        self.assertEqual(gate.shared_commit_failure([pull(), pull(number=8), *others], HEAD),
+        others = [pull(sha=OLD, number=9)]
+        self.assertIsNone(gate.shared_commit_failure([], HEAD, 7))
+        self.assertIsNone(gate.shared_commit_failure([pull(), *others], HEAD, 7))
+        self.assertEqual(gate.shared_commit_failure([pull(), pull(number=8), *others], HEAD, 7),
                          "commit is the head of 2 open PRs")
 
 
@@ -169,7 +169,7 @@ class PayloadTests(unittest.TestCase):
 
     def test_rater_digest_changes_with_each_rating_file(self):
         # ai_rate.sh holds the model flags, the JSON schema and the validation, so it must be one of them.
-        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "risk.md", "dependabot.md"})
+        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "hashes.py", "risk.md", "dependabot.md", "hashes.md"})
         with tempfile.TemporaryDirectory() as tmp:
             here = os.path.join(tmp, "scripts")
             os.makedirs(os.path.join(tmp, "prompts"))
@@ -278,6 +278,79 @@ class DependabotTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(gate.is_dependabot(pr, commits, [push(bot), push(bot, OLD)], HEAD))
 
+    def test_update_branch_merges_are_skipped_only_when_proven(self):
+        bot, mid = "dependabot[bot]", "d" * 40
+
+        def merge(sha, ours, author="alice"):
+            return {**bot_commit(sha, author=author), "parents": [{"sha": ours}, {"sha": BASE}]}
+
+        def check(commits, activity, proven=(HEAD, mid)):
+            return gate.is_dependabot(BOT_PR, commits, activity, HEAD, lambda c: c["sha"] in proven)
+
+        one, two = [bot_commit(OLD), merge(HEAD, OLD)], [bot_commit(OLD), merge(mid, OLD), merge(HEAD, mid)]
+        self.assertTrue(check(one, [push("alice"), push(bot, OLD)]))
+        self.assertTrue(check(two, [push("alice"), push("bob", mid), push(bot, OLD)]))
+        cases = {
+            # Dependabot has since replaced this commit; a person brought it back under a merge.
+            "commit below is not Dependabot's newest push": check(one, [push("alice"), push(bot, BASE), push(bot, OLD)]),
+            "not proven": check(one, [push("alice"), push(bot, OLD)], proven=()),
+            "one of two not proven": check(two, [push("alice"), push(bot, OLD)], proven=(HEAD,)),
+            # Looks like Dependabot's commit, but arrived together with the merge: nobody saw Dependabot push it.
+            "commit below never pushed by Dependabot": check(one, [push("alice")]),
+            "commit below pushed by a person": check(one, [push("alice"), push("alice", OLD)]),
+            "a person's commit below": check([bot_commit(OLD, author="alice"), merge(HEAD, OLD)], [push("alice"), push(bot, OLD)]),
+            "first parent is not in the PR": check([bot_commit(OLD), merge(HEAD, BASE)], [push("alice"), push(bot, OLD)]),
+            "three parents": check([bot_commit(OLD), {**merge(HEAD, OLD), "parents": [{"sha": OLD}] * 3}],
+                                   [push("alice"), push(bot, OLD)]),
+        }
+        for name, result in cases.items():
+            with self.subTest(name):
+                self.assertFalse(result)
+
+    def test_merge_adds_nothing_on_real_commits(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                       "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+
+            def commit(**files):
+                for name, text in files.items():
+                    with open(os.path.join(repo, name), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(text)
+                git("add", "-A")
+                git("commit", "-q", "--allow-empty", "-m", "c")
+                return git("rev-parse", "HEAD")
+
+            def merged(theirs, **edit):
+                git("checkout", "-q", "--detach", bump)
+                git("merge", "-q", "--no-commit", "--no-ff", "-s", "ours" if theirs == clash else "ort", theirs)
+                sha = commit(**edit)
+                return {"sha": sha, "parents": [{"sha": bump}, {"sha": theirs}]}
+
+            git("init", "-q", "-b", "main")
+            commit(pins="a==1\n", app="x\n")
+            git("checkout", "-q", "-b", "bump")
+            bump = commit(pins="a==2\n")
+            git("checkout", "-q", "main")
+            new_main = commit(app="y\n")
+            clash = commit(pins="a==3\n")
+            git("checkout", "-q", "-b", "side", new_main)
+            side = commit(other="z\n")
+
+            self.assertTrue(gate.merge_adds_nothing(repo, merged(new_main), clash))
+            cases = {
+                "edited in the merge": (merged(new_main, app="evil\n"), clash),
+                "file added in the merge": (merged(new_main, extra="evil\n"), clash),
+                "conflict settled by hand": (merged(clash), clash),
+                "other parent not on the default branch": (merged(side), clash),
+                "other parent newer than the base": (merged(new_main), bump),
+                "unknown commit": ({"sha": HEAD, "parents": [{"sha": bump}, {"sha": new_main}]}, clash),
+            }
+            for name, (c, base) in cases.items():
+                with self.subTest(name):
+                    self.assertFalse(gate.merge_adds_nothing(repo, c, base))
+
 
 class CliTests(unittest.TestCase):
     def setUp(self):
@@ -333,7 +406,7 @@ class CliTests(unittest.TestCase):
                 return activity if isinstance(activity, str) else json.dumps([push()] if activity is None else activity)
             if path.endswith(f"commits/{HEAD}"):
                 return json.dumps(commit or {"author": {"login": "alice"}, "committer": {"login": "web-flow"}})
-            if "/pulls?state=open" in path:
+            if "/pulls?state=open&" in path:
                 return json.dumps(head_prs or [pull()])
             return json.dumps(pr or pull())
         rating_path = self.write("rating.json", rating_data) if rating_data else None
@@ -546,7 +619,8 @@ class CliTests(unittest.TestCase):
         cases = (("PR targets release, not the default branch", {"pr": pull(base="release")}),
                  ("PR moved or closed", {"pr": pull(sha=OLD)}),
                  ("PR moved or closed", {"pr": pull(state="closed")}),
-                 ("commit is the head of 2 open PRs", {"head_prs": two}))
+                 ("commit is the head of 2 open PRs", {"head_prs": two}),
+                 ("commit is the head of 2 open PRs", {"head_prs": two[1:]}))  # this one merged between the two lookups
         for reason, kwargs in cases:
             with self.subTest(kwargs=kwargs):
                 code, _, calls = self.run_gate("[]", **kwargs)
@@ -558,6 +632,44 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((body["head_sha"], body["conclusion"]), (HEAD, "failure"))
                 self.assertIn(reason, body["output"]["summary"])
                 self.assertNotIn("text", body["output"])
+
+    def test_run_posts_nothing_on_a_merged_pr(self):
+        # Merged during the run Claude's own approval started: a failing check there would be false.
+        at = {"merged_at": "2026-12-25T00:50:07Z"}
+        merged, other = {**pull(state="closed"), **at}, pull(number=9, sha=OLD)
+        code, _, calls = self.run_gate("[]", pr=merged, head_prs=[other])
+        self.assertEqual((code, len(calls)), (0, 2))
+        # Another commit was merged, or into another branch, or not at all, or the commit also heads an open PR.
+        for pr, still_open in (({**pull(state="closed", base="attacker"), **at}, other), ({**pull(sha=OLD, state="closed"), **at}, other),
+                               ({**pull(state="closed"), "merged_at": None}, other), (merged, pull(number=8))):
+            with self.subTest(pr=pr, still_open=still_open):
+                code, _, calls = self.run_gate("[]", pr=pr, head_prs=[still_open])
+                self.assertEqual((code, json.loads(calls[-1][1])["conclusion"]), (1, "failure"))
+
+    def test_is_merged(self):
+        # For a run that starts just after the merge: GitHub attaches no PR to it.
+        argv = ["is-merged", "--repo", "o/r", "--sha", HEAD, "--base-ref", "main"]
+        merged = {**pull(state="closed"), "merged_at": "2026-12-25T00:50:07Z"}
+        other = json.dumps([pull(number=9, sha=OLD)])
+        for name, prs, still_open, want in (
+            ("merged", [merged], other, "true\n"),
+            ("no PR", [], other, "false\n"),
+            ("closed unmerged", [{**merged, "merged_at": None}], other, "false\n"),
+            ("merged elsewhere", [{**merged, "base": {**merged["base"], "ref": "attacker"}}], other, "false\n"),
+            # A fork's lookup also lists the PRs of the repo it was forked from.
+            ("merged in another repo", [{**merged, "base": {"ref": "main", "repo": {"full_name": "up/r"}}}], other, "false\n"),
+            # The first lookup leaves out fork PRs, so only the list of open PRs shows this one. It is on page two.
+            ("the commit also heads an open PR", [merged], other + json.dumps([pull(number=8)]), "false\n"),
+        ):
+            with self.subTest(name):
+                code, out, calls = self.run_main(argv, [json.dumps(prs), still_open])
+                self.assertEqual((code, out), (0, want))
+                self.assertEqual([c[0][2:] for c in calls], [["--paginate", f"repos/o/r/commits/{HEAD}/pulls?per_page=100"],
+                                                             ["--paginate", "repos/o/r/pulls?state=open&per_page=100"]])
+        # A lookup that fails stops the step, so the job posts its failing check.
+        for outputs in ([json.dumps([merged]), "not json"], ["not json", other], *([json.dumps([merged]), odd] for odd in ('{"message":"x"}', "", "{}", "[]{}", "[{}]", '[{"head":null}]'))):
+            with self.subTest(outputs=outputs), self.assertRaises((ValueError, LookupError, TypeError)):
+                self.run_main(argv, outputs)
 
     def test_verdict_posted_file_only_after_the_verdict_is_posted(self):
         # The workflow's failure step skips when this file exists, so a failing verdict is not overwritten.
@@ -621,7 +733,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((body["name"], body["head_sha"], body["conclusion"]), (name, HEAD, "failure"))
 
     def test_is_dependabot_command_reads_every_page_and_defaults_to_false(self):
-        argv = ["is-dependabot", "--repo", "o/r", "--pr", "7", "--sha", HEAD]
+        argv = ["is-dependabot", "--repo", "o/r", "--pr", "7", "--sha", HEAD, "--base-sha", BASE, "--repo-dir", "."]
         pages = json.dumps([bot_commit(OLD)]) + json.dumps([bot_commit()])
         pushed = json.dumps([push("dependabot[bot]"), push("dependabot[bot]", OLD)])
         self.assertEqual(self.run_main(argv, [json.dumps(BOT_PR), pages, pushed])[:2], (0, "true\n"))
@@ -764,11 +876,33 @@ class AiApprovesWorkflowTests(unittest.TestCase):
         self.assertIn("permission-pull-requests: ${{ inputs.ai_approves != 'none' && 'write' || 'read' }}", workflow)
         self.assertIn('--ai-approves "$AI_APPROVES" --app-slug "$APP_SLUG"', workflow)
         self.assertIn("          DEPENDABOT: ${{ steps.dependabot.outputs.result }}\n", workflow)
+        self.assertIn("          HASHES_VERIFIED: ${{ steps.hashes.outputs.result }}\n", workflow)
+
+    def test_every_step_after_the_base_lookup_is_skipped_on_a_merged_pr(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            steps = f.read().split("\n      - name: ")
+        names = [s.split("\n")[0] for s in steps]
+        rest = steps[names.index("Resolve the PR's current base") + 1:]
+        self.assertEqual(len(rest), 13)
+        for step in rest:
+            with self.subTest(step.split("\n")[0]):
+                # hit is unset when the cache step is skipped.
+                self.assertRegex(step, r"\n        if: (\$\{\{ steps\.pr\.outputs\.merged != 'true' \}\}|"
+                                       r"steps\.cache\.outputs\.hit == '(true|false)'|\$\{\{ \(failure\(\) .*)\n")
+
+    def test_a_run_without_a_pr_asks_gate_py_and_a_failed_job_always_posts(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            steps = f.read().split("\n      - name: ")
+        base = next(s for s in steps if s.startswith("Resolve the PR's current base"))
+        self.assertLess(base.index("gate.py is-merged"), base.index("no pull request is attached"))
+        self.assertEqual(sum("is-merged" in s for s in steps), 1)  # not in the last step: a fork run must post its failure
 
 
 class EgressTests(unittest.TestCase):
     def test_gate_job_blocks_egress_to_the_allow_list(self):
-        # The gate job holds both keys (R5): egress is blocked except for these four endpoints.
+        # The gate job holds both keys (R5): egress is blocked except for these five endpoints.
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
         with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
             workflow = f.read()
@@ -779,6 +913,7 @@ class EgressTests(unittest.TestCase):
             "            api.anthropic.com:443\n"
             "            api.github.com:443\n"
             "            github.com:443\n"
+            "            pypi.org:443\n"
             "            registry.npmjs.org:443\n"
             "\n",
             workflow,
