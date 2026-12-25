@@ -127,7 +127,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 
 - **"Update branch" keeps Dependabot's prompt.** The gate accepts a merge of the default branch on a Dependabot PR when git, repeating the merge, gets exactly the same files. See [Dependabot PRs](#dependabot-prs).
 - **Package hashes are checked against PyPI and npm.** When every hash a PR adds is published for its release, Claude is told so and no longer refuses the PR because a diff cannot show it. See [Bumps made by hand](#bumps-made-by-hand).
-- **No false failure on a merged PR.** Merging while the run started by Claude's own approval was still going left a red `pr-risk-gate` check on the merged commit. The gate now posts nothing once that commit is merged into the default branch.
+- **No false failure on a merged PR.** Merging while the run started by Claude's own approval was still going left a red `pr-risk-gate` check on the merged commit. The gate now posts nothing once that commit is merged into the default branch, including when GitHub no longer attaches the merged PR to the run.
 
 Upgrade: set the caller's pinned SHA to the release commit. The prompts changed, so expect one fresh AI rating per open PR. No setup, permission or secret changes. The gate job may now also reach `pypi.org`.
 

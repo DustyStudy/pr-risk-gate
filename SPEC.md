@@ -141,18 +141,18 @@ Pure functions for tests: `max_rank`, `approvers_from_reviews`, `head_pushers`, 
 
 Inputs: `app_id` (string, required), `ai_approves` (string, default `none`, rule 12). Secrets: `PR_RISK_APP_KEY` (required), `ANTHROPIC_API_KEY` (optional), both declared under `workflow_call.secrets`. Top-level `permissions: {}`. One job `gate`, `environment: pr-risk-gate`, ubuntu-latest, timeout 15 min, `concurrency` group `pr-risk-gate-<head sha>` with `cancel-in-progress: true`. The mint step reads `secrets.PR_RISK_APP_KEY` and the AI step reads `secrets.ANTHROPIC_API_KEY`, both from the environment, and no other step sees them. The gate passes `--base-ref "$DEFAULT_BRANCH"` to `gate.py run`.
 
-Guard: stop with a failing check if `workflow_run.head_repository.full_name` differs from `repository`, or `workflow_run.pull_requests` is empty.
+Guard: stop with a failing check if `workflow_run.head_repository.full_name` differs from `repository`. Step 5 does the same if `workflow_run.pull_requests` is empty and the head is not merged.
 
 Steps:
 1. Harden runner (issue-factory's pin) with `egress-policy: block`, allowing only `api.anthropic.com:443`, `api.github.com:443`, `github.com:443`, `pypi.org:443` and `registry.npmjs.org:443`. The AI step sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 2. Checkout this repo at `${{ job.workflow_sha }}` into `gate/`, persist-credentials false. Fail if the SHA is empty.
 3. (after step 5) Checkout the target at `${{ github.event.workflow_run.head_sha }}` with fetch-depth 0 into `target/`, persist-credentials false. Never run target code.
 4. Mint the App token with `actions/create-github-app-token` (pinned SHA from issue-factory or a verified release) using `app_id` and `PR_RISK_APP_KEY`, scoped to this repository, permissions `checks: write`, `pull-requests: read` (`write` when `ai_approves` is not `none`), `contents: read`.
-5. Read the PR number from `workflow_run.pull_requests[0]`. Read the base SHA from the PR itself (`repos/R/pulls/N`, App token), not from the event, which a re-run replays after a retarget: fail unless the PR is open, its head is `workflow_run.head_sha` and its base ref is the default branch. If that head is already merged into the default branch, skip every later step: no check is posted.
+5. Read the PR number from `workflow_run.pull_requests[0]`. Read the base SHA from the PR itself (`repos/R/pulls/N`, App token), not from the event, which a re-run replays after a retarget: fail unless the PR is open, its head is `workflow_run.head_sha` and its base ref is the default branch. If that head is already merged into the default branch, skip every later step: no check is posted. GitHub attaches only open PRs to a run, so with none attached look the commit up (`repos/R/commits/SHA/pulls`): it counts as merged if a PR with that head was merged into the default branch and no PR with that head is open.
 6. Find the merge base of the PR's base SHA and the head (`git merge-base`; none fails the job). Reuse the cached rating: `gate.py rating-cache get --app-id --merge-base`; `gate.py run` gets the same `--merge-base`. If none, run `risk.py` on `base...head` (from `target/`), then `gate.py is-dependabot` with the App token, then `hashes.py` with no secret (120 s at most, a timeout means no), then `ai_rate.sh` with their answers in `DEPENDABOT` and `HASHES_VERIFIED` and the Anthropic key only in that step. Diff produced with `git -c core.quotePath=false -C target diff --no-ext-diff --no-textconv --text --ignore-submodules=none`. Install Claude Code with `npm ci --ignore-scripts` from the hash-pinned lockfile in `.github/claude-code` (version 2.1.317), only when this step runs.
 7. Combine into `rating.json` with jq.
 8. `gate.py run` with the App token and the app ID.
-9. `if: (failure() || cancelled()) && steps.verdict.outputs.posted != 'true'` step: post a failing check as the App unless the App's newest check on the SHA already fails. Step 8 sets `posted` from `--verdict-posted`.
+9. `if: (failure() || cancelled()) && steps.verdict.outputs.posted != 'true'` step: post a failing check as the App unless the App's newest check on the SHA already fails or the commit is merged (the lookup in step 5; if it fails, post). Step 8 sets `posted` from `--verdict-posted`.
 
 ## Out of scope for v1
 

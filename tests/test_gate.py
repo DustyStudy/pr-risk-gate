@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -764,6 +766,34 @@ class AiApprovesWorkflowTests(unittest.TestCase):
                 # hit is unset when the cache step is skipped.
                 self.assertRegex(step, r"\n        if: (\$\{\{ steps\.pr\.outputs\.merged != 'true' \}\}|"
                                        r"steps\.cache\.outputs\.hit == '(true|false)'|\$\{\{ \(failure\(\) .*)\n")
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_merged_filter(self):
+        # GitHub attaches no PR to a run whose PR has merged, so the workflow looks the commit up instead.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            workflow = f.read()
+        self.assertEqual(workflow.count("""/commits/$HEAD_SHA/pulls?per_page=100" | jq -e "$MERGED_FILTER" >/dev/null; then\n"""), 2)
+        jq_filter = re.search(r"\n      MERGED_FILTER: >-\n        (.+)\n", workflow)[1]
+
+        def pr(state="closed", merged_at="2026-12-25T00:50:07Z", sha=HEAD, base="main"):
+            return {"state": state, "merged_at": merged_at, "head": {"sha": sha}, "base": {"ref": base}}
+
+        still_open = pr(state="open", merged_at=None)
+        for name, prs, merged in (
+            ("merged", [pr()], True),
+            ("merged, and another commit's PR is open", [pr(), {**still_open, "head": {"sha": OLD}}], True),
+            ("no PR", [], False),
+            ("open", [still_open], False),
+            ("closed unmerged", [pr(merged_at=None)], False),
+            ("merged elsewhere", [pr(base="attacker")], False),
+            ("another commit was merged", [pr(sha=OLD)], False),
+            ("the commit also heads an open PR", [pr(), still_open], False),
+        ):
+            with self.subTest(name):
+                p = subprocess.run(["jq", "-e", jq_filter], input=json.dumps(prs), capture_output=True, text=True, check=False,
+                                   env={**os.environ, "HEAD_SHA": HEAD, "DEFAULT_BRANCH": "main"})
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, "true") if merged else (1, "false"), p.stderr)
 
 
 class EgressTests(unittest.TestCase):
