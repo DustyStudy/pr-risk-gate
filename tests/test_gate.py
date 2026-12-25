@@ -730,7 +730,7 @@ class MergeBaseTests(unittest.TestCase):
         ours = self.commit({**self.FILES, "n.md": "ours\n"}, self.root)
         theirs = self.commit({**self.FILES, "n.md": "theirs\n"}, self.root)
         self.assertIn("conflicts", self.run_cli(ours, theirs)[2])
-        self.assertIn("0 merge bases", self.run_cli(ours, self.commit(self.FILES))[2])
+        self.assertIn("0 merge bases", self.run_cli(ours, self.commit({"unrelated.md": "u\n"}))[2])
         self.assertEqual(self.run_cli(ours, HEAD)[:2], (1, ""))
 
 
