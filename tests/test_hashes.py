@@ -85,6 +85,12 @@ class RequirementsTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNot(check(("r.txt", OLD, head)), True)
 
+    def test_a_utf8_coding_comment_hides_nothing(self):
+        for line, want in (("# -*- coding: utf-8 -*-", False), ("# coding=UTF-8", False), ("# coding:  utf-8", False),
+                           ("# coding: utf-7", True), ("# coding:utf-16", True)):
+            with self.subTest(line):
+                self.assertIs(hashes.may_hold_pip_hashes(line + "\nx = 1\n"), want)
+
 
 class NpmTests(unittest.TestCase):
     def test_published_hashes_pass(self):

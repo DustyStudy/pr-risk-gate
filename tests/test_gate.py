@@ -26,7 +26,7 @@ def review(login, state, commit=HEAD, at="2026-01-01T00:00:00Z", type="User", as
 
 def pull(sha=HEAD, state="open", login="alice", number=7, base="main"):
     return {"number": number, "state": state, "head": {"sha": sha, "ref": "feature"}, "user": {"login": login},
-            "base": {"ref": base}}
+            "base": {"ref": base, "repo": {"full_name": "o/r"}}}
 
 
 def push(login="alice", after=HEAD, kind="push", type=None):
@@ -291,6 +291,8 @@ class DependabotTests(unittest.TestCase):
         self.assertTrue(check(one, [push("alice"), push(bot, OLD)]))
         self.assertTrue(check(two, [push("alice"), push("bob", mid), push(bot, OLD)]))
         cases = {
+            # Dependabot has since replaced this commit; a person brought it back under a merge.
+            "commit below is not Dependabot's newest push": check(one, [push("alice"), push(bot, BASE), push(bot, OLD)]),
             "not proven": check(one, [push("alice"), push(bot, OLD)], proven=()),
             "one of two not proven": check(two, [push("alice"), push(bot, OLD)], proven=(HEAD,)),
             # Looks like Dependabot's commit, but arrived together with the merge: nobody saw Dependabot push it.
@@ -653,7 +655,9 @@ class CliTests(unittest.TestCase):
             ("merged", [merged], other, "true\n"),
             ("no PR", [], other, "false\n"),
             ("closed unmerged", [{**merged, "merged_at": None}], other, "false\n"),
-            ("merged elsewhere", [{**merged, "base": {"ref": "attacker"}}], other, "false\n"),
+            ("merged elsewhere", [{**merged, "base": {**merged["base"], "ref": "attacker"}}], other, "false\n"),
+            # A fork's lookup also lists the PRs of the repo it was forked from.
+            ("merged in another repo", [{**merged, "base": {"ref": "main", "repo": {"full_name": "up/r"}}}], other, "false\n"),
             # The first lookup leaves out fork PRs, so only the list of open PRs shows this one. It is on page two.
             ("the commit also heads an open PR", [merged], other + json.dumps([pull(number=8)]), "false\n"),
         ):

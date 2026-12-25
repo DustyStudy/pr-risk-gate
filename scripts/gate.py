@@ -256,6 +256,7 @@ def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: F
 
     The signature is not enough: a squash merge of a Dependabot PR into another branch gives a commit that GitHub
     signs with Dependabot as its author, whoever edited the PR before. The activity log names who really pushed.
+    activity is newest first, as the API returns it.
     """
     shas = {c.get("sha") for c in commits}
     merges = {c["sha"] for c in commits
@@ -264,6 +265,8 @@ def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: F
     return (
         # Every commit of its own, not only the head: one with no push in the log came from somewhere else.
         bool(own) and all(head_pushers(activity, c.get("sha")) == {DEPENDABOT} for c in own)
+        # And its newest push: a merge on top could otherwise bring back a commit that Dependabot has replaced.
+        and next((a.get("after") for a in activity if (a.get("actor") or {}).get("login") == DEPENDABOT), None) == own[-1]["sha"]
         and (pr.get("user") or {}).get("login") == DEPENDABOT and pr["user"].get("type") == "Bot"
         and (pr.get("head") or {}).get("sha") == head_sha
         # The list is oldest first and stops at 250 commits, so a longer PR does not end on the head commit.
@@ -274,14 +277,16 @@ def is_dependabot(pr, commits, activity, head_sha, adds_nothing=lambda commit: F
     )
 
 
-def already_merged(prs, open_prs, head_sha, base_ref):
-    """True if one of prs merged this commit into base_ref: nothing is left to gate, and a failing check would be false.
+def already_merged(prs, open_prs, head_sha, base_ref, repo):
+    """True if one of prs merged this commit into base_ref of repo: nothing is left to gate, and a failing check would be false.
 
     Not while the commit heads an open PR: the older success on it must not stand there. After a squash merge that PR
     can still bring the change in again.
     """
     return (any(p.get("merged_at") and (p.get("head") or {}).get("sha") == head_sha
-                and (p.get("base") or {}).get("ref") == base_ref for p in prs)
+                and (p.get("base") or {}).get("ref") == base_ref
+                # In a fork, the PRs of a commit include those of the repo it was forked from.
+                and p["base"]["repo"]["full_name"] == repo for p in prs)
             and not any(p["head"]["sha"] == head_sha for p in open_prs))
 
 
@@ -421,7 +426,7 @@ def cmd_dependabot(args):
 def cmd_is_merged(args):
     # No error handling: a failed lookup must fail the step, and the job then posts a failing check.
     prs = [p for page in gh_api(["--paginate", f"repos/{args.repo}/commits/{args.sha}/pulls?per_page=100"]) for p in page]
-    print("true" if already_merged(prs, list_open_prs(args.repo), args.sha, args.base_ref) else "false")
+    print("true" if already_merged(prs, list_open_prs(args.repo), args.sha, args.base_ref, args.repo) else "false")
     return 0
 
 
@@ -433,7 +438,7 @@ def cmd_run(args):
     try:
         pr = gh_api([f"repos/{args.repo}/pulls/{args.pr}"])[0]
         open_prs = list_open_prs(args.repo)
-        if already_merged([pr], open_prs, args.head_sha, args.base_ref):
+        if already_merged([pr], open_prs, args.head_sha, args.base_ref, args.repo):
             print("the PR is already merged: no check posted")
             return 0
         if pr.get("state") != "open" or (pr.get("head") or {}).get("sha") != args.head_sha:
