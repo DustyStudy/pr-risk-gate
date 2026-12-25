@@ -19,7 +19,8 @@ DEPENDABOT = "dependabot[bot]"
 TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 # How risk.py starts the reasons that Claude's PASS never covers.
-NOT_FOR_AI = ("possible secret in ", "submodule pointer changed: ", "Git LFS pointer changed: ")
+NOT_FOR_AI = ("possible secret in ", "submodule pointer changed: ", "Git LFS pointer changed: ",
+              "changed and undone inside the PR: ")
 DEFAULT_CHECK_NAME = "pr-risk-gate"  # used when the policy file cannot be read; matches policy.check_name
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 # What gh_api itself raises: gh failed, gh missing, or output that is not JSON.
@@ -106,8 +107,8 @@ def ai_verdict(rating):
 def ai_covers(rating, final, ai_approves):
     """True when Claude's PASS stands in for the human approvals: final is at or below the ai_approves tier.
 
-    Never for a possible secret: a merge publishes it, and a PASS cannot take that back. Nor for a pointer to content
-    that is not in the diff, because Claude has not seen it.
+    Never for a possible secret: a merge publishes it, and a PASS cannot take that back. Nor for content
+    that is not in the diff (a submodule or LFS pointer, an undone change), because Claude has not seen it.
     """
     return (ai_approves != "none" and ai_verdict(rating) == "PASS"
             and RANKS.index(final) <= RANKS.index(ai_approves)

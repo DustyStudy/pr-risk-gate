@@ -330,9 +330,19 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(risk.is_code(text, path), want)
 
     def test_changed_and_undone_inside_the_pr(self):
-        r = risk.classify([("M", "a.md")], [], POLICY, undone=["b.md", ".github/workflows/x.yml"])
+        r = risk.classify([("M", "a.md")], [], POLICY, undone=[("M", "b.md"), ("A", ".github/workflows/x.yml")])
         self.assertEqual((r["risk"], r["reasons"]), ("high", ["changed and undone inside the PR: .github/workflows/x.yml"]))
-        self.assertEqual(risk.classify([("M", "a.md")], [], POLICY, undone=["b.md"])["risk"], "low")
+        for undone, want in (([("M", "b.md")], "low"), ([("A", "tests/test_x.py")], "high"), ([("A", ".claude")], "high"),
+                             ([("M", "vendor/lib"), ("G", "vendor/lib")], "high"), ([("M", "package.json")], "medium")):
+            with self.subTest(undone=undone):
+                self.assertEqual(risk.classify([("M", "a.md")], [], POLICY, undone=undone)["risk"], want)
+
+    def test_binary_bytes_are_not_hidden_characters_or_lines(self):
+        for data, want in ((b"\x89PNG \xc2\x85" + b"\r" * 400 + b"\xff", ("low", 1)), (b"# ok \xc2\x85run: x", ("high", 1)),
+                           (b"\xff // \xe2\x80\xa8run()", ("high", 1))):
+            with self.subTest(data=data[:12]):
+                r = risk.classify([("A", "a.bin")], [("a.bin", 1, data.decode("utf-8", "surrogateescape"))], POLICY)
+                self.assertEqual((r["risk"], r["lines"]), want)
 
     def test_bare_carriage_returns_count_as_lines(self):
         self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r" * 1500)])["risk"], "high")
@@ -408,7 +418,9 @@ class ParseTest(unittest.TestCase):
                                ("spec/a_spec.rb", "spec/a_test.rb", True), ("a_test.py", "test_a.py", False),
                                ("src/test/java/FooTest.java", "src/main/java/FooTest.java", True),
                                ("src/test/java/FooTest.java", "src/test/java/BarTests.java", False),
-                               ("a.spec.ts", "a.test.tsx", False), ("tests/test_a.py", "src/test_a.py", False)):
+                               ("a.spec.ts", "b.spec.tsx", False), ("a.spec.ts", "a.test.ts", True),
+                               ("app/test_a.py", "app/tests.py", True), ("app/tests.py", "app/tests/test_a.py", False),
+                               ("tests/test_a.py", "src/test_a.py", False)):
             with self.subTest(old=old, new=new):
                 self.assertEqual(risk.parse_name_status(f"R100\0{old}\0{new}\0")[0], ("d" if gone else "r", old))
 
@@ -596,6 +608,37 @@ class CliTest(unittest.TestCase):
         self.git("merge", "-q", "--no-verify", "-m", "m", trunk)
         r = json.loads(self.run_cli(trunk, self.git("rev-parse", "HEAD").strip()).stdout)
         self.assertEqual((r["risk"], r["reasons"]), ("low", []))
+
+    def test_a_branch_reused_after_a_squash_merge_undoes_nothing(self):
+        self.write(".github/workflows/x.yml", "on: push\n")
+        old = self.commit()
+        self.git("checkout", "-q", "-b", "trunk", self.base)
+        self.write(".github/workflows/x.yml", "on: push\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-verify", "-m", "squash")
+        trunk = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", old)
+        self.git("merge", "-q", "--no-verify", "-m", "m", trunk)
+        self.write("n.md", "n\n")
+        r = json.loads(self.run_cli(trunk, self.commit()).stdout)
+        self.assertEqual((r["risk"], r["reasons"], r["files"]), ("low", [], 1))
+
+    def test_a_change_undone_by_a_merge_is_seen(self):
+        # The change sits on a commit that forks off before the tip; one merge brings it in and the next drops it.
+        self.write(".github/workflows/x.yml", "on: push\n")
+        side = self.commit()
+        self.git("checkout", "-q", "-b", "trunk", self.base)
+        self.write("t.md", "t\n")
+        trunk = self.commit()
+        self.git("checkout", "-q", "--detach", side)
+        self.git("merge", "-q", "--no-verify", "-m", "in", trunk)
+        merged = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", trunk)
+        self.write("n.md", "n\n")
+        self.commit()
+        self.git("merge", "-q", "--no-verify", "-s", "ours", "-m", "out", merged)
+        r = json.loads(self.run_cli(trunk, self.git("rev-parse", "HEAD").strip()).stdout)
+        self.assertEqual(r["reasons"], ["changed and undone inside the PR: .github/workflows/x.yml"])
 
     def test_renamed_shrunk_test_with_renames_off(self):
         self.write("tests/test_big.py", "".join(f"{i}\n" for i in range(20)))

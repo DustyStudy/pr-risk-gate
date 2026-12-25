@@ -43,7 +43,7 @@ On a PASS at or below that tier, the gate asks for no human approval and the App
 Claude does not approve, and the human count applies, when:
 
 - the verdict is `CHANGES`, which includes every AI error, timeout and diff over 60,000 bytes. This fails the check whoever approves;
-- the rules found a possible secret in an added line, or a changed submodule or Git LFS pointer, whose content Claude cannot see;
+- the rules found a possible secret in an added line, a changed submodule or Git LFS pointer, or a change that the PR undoes again: Claude cannot see that content;
 - a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
 - Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
 
@@ -105,6 +105,7 @@ pull_request_target / pull_request_review  ->  pr-trigger workflow (base-branch 
 - **Someone who wrote part of a PR can approve it when another person pushed last.** Only the author and pusher of the head commit are excluded, as in GitHub's own last-push rule. Read who pushed the earlier commits before you count on one approval.
 - **A push with a deploy key or someone's personal token counts as that person's.** GitHub logs a deploy key as the admin who added it. A writer who can use such a key from a workflow can push code and then approve it at the normal count. Do not keep one as a repository secret (Setup step 3).
 - **A Dependabot push of several commits at once gets the ordinary prompt.** The activity log names only the last one, and the gate wants Dependabot's push for each. This is stricter, never looser.
+- **A stacked PR can undo code that nobody was shown.** If the default branch is fast-forwarded to a commit inside an open PR (a direct push, not the merge button), that PR counts as up to date and keeps its old result, although it may undo that commit's code. The rules catch this for protected files, whole test files and submodules, not for ordinary code or part of a test. Block direct pushes to the default branch.
 - **The test and secret rules are heuristics.** They do not see a test disabled with a skip marker, a block comment or `assert True`, nor an unquoted secret (`PASSWORD=...` in a `.env` file). The AI review reads those lines.
 - **Partly tested.** The main path runs live on the test repo (see Test status). Review-triggered runs are confirmed for a bot's comment review only, not for an approval. Not yet confirmed: everything listed as not tested there.
 - **A security-owned change has merged with zero reviews.** [PR #47](https://github.com/DustyStudy/factory-test-target/pull/47) changed `docs/security/` and merged with no review under the solo test ruleset (0 required approvals, Require review from Code Owners). Its author was the only code owner and the only collaborator, and the gate rated it low. Whether the single owner or the zero count let it through is not known (test T1 in [docs/SECOND_MAINTAINER_TEST_PLAN.md](docs/SECOND_MAINTAINER_TEST_PLAN.md)). Until that test has run with a second maintainer, do not rely on this setup to hold a security-owned change for a human. A solo maintainer cannot meet the code-owner requirement at all.

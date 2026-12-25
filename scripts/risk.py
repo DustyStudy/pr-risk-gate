@@ -13,8 +13,8 @@ TEST_NAME_GLOBS = ["**/test_*.py", "**/tests.py", "**/*_test.*", *SPEC_GLOBS, "*
 # Case matters here: Latest.java is not a test.
 TEST_CASED_GLOBS = [f"**/*{suffix}.{ext}" for suffix in ("Test", "Tests") for ext in ("java", "kt", "cs", "swift", "php")]
 # Names that one runner picks up alike. A test renamed out of its group may no longer run.
-TEST_NAME_GROUPS = [["**/test_*.py", "**/*_test.py", "**/tests.py"], ["**/*.spec.*", "**/*.test.*"], ["**/*_test.*"], SPEC_GLOBS,
-                    TEST_CASED_GLOBS]
+TEST_NAME_GROUPS = [["**/test_*.py", "**/*_test.py", "**/tests.py"], ["**/*.spec.*"], ["**/*.test.*"], ["**/*_test.*"],
+                    SPEC_GLOBS, TEST_CASED_GLOBS]
 JS_EXTENSIONS = ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts")
 COMMENT_STARTS = ("#", "//", "/*")
 # "#" starts an attribute, a directive or a private field here: #[test], #include. In PHP only "#[" does.
@@ -22,6 +22,7 @@ HASH_IS_CODE = (*JS_EXTENSIONS, "rs", "c", "h", "cc", "cpp", "cxx", "hpp", "cs",
 # Bidirectional controls, Unicode tag characters, and line ends that git does not know but JavaScript or YAML does:
 # what a person sees is not what runs, or what the AI reads.
 HIDDEN = re.compile("[\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+NOT_UTF8 = re.compile("[\udc80-\udcff]")  # how git_diff decodes a byte that is not UTF-8
 LFS_OID = re.compile(r"oid sha256:[0-9a-f]{64}\s*")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -60,6 +61,9 @@ def still_a_test(old, new):
     if a != b and not (a in JS_EXTENSIONS and b in JS_EXTENSIONS):
         return False
     groups = [group for group in TEST_NAME_GROUPS if any(match_glob(old, g) for g in group)]
+    # pytest does not collect tests.py by default, but Django does, so only the way into that name is suspect.
+    if match_glob(new, "**/tests.py") and not match_glob(old, "**/tests.py"):
+        return False
     # FooTest.java runs only from the test tree. The other names run wherever they are.
     if TEST_CASED_GLOBS in groups and in_test_dir(old) and not in_test_dir(new):
         return False
@@ -78,11 +82,18 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
     """changes: [(status, path)], added_lines: [(path, lineno, text)], deleted: {path: deleted line count}.
 
     deleted_code is deleted without blank and commented-out lines (default: the same counts).
-    undone: paths that a commit of the PR changes and the PR as a whole does not.
+    undone: like changes, for paths that differ from the base in some commit of the PR, but not in its head.
     """
     deleted = deleted or {}
     deleted_code = deleted if deleted_code is None else deleted_code
     floors = []  # (risk, reason)
+    # The diff hides these. If the default branch moves to a commit of this PR, what is undone here is undone there.
+    for status, path in undone:
+        risks = [rule["risk"] for rule in policy["path_rules"]
+                 if any(match_glob(q, g.lower()) for g in rule["globs"] for q in (path.lower(), path.lower() + "/"))]
+        risks += ["high"] * (status == "G") + [policy["deleted_test_risk"]] * is_test_path(path)
+        if risks:
+            floors.append((max(risks, key=LEVELS.index), f"changed and undone inside the PR: {path}"))
     paths = [p for _, p in changes]
     for rule in policy["path_rules"]:
         # Path rules ignore case: IAM_roles.json and Auth/ are as sensitive as iam_roles.json and auth/.
@@ -92,10 +103,6 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
             more = f" (+{len(hits) - 1} more)" if len(hits) > 1 else ""
             floors.append((rule["risk"], f"{rule['reason']}: {hits[0]}{more}"))
 
-        # The diff hides these. If the default branch moves to a commit of this PR, what is undone here is undone there.
-        hidden = [p for p in undone if any(match_glob(p.lower(), g.lower()) for g in rule["globs"])]
-        if hidden:
-            floors.append((rule["risk"], f"changed and undone inside the PR: {hidden[0]}"))
 
     # A submodule pointer bump pulls in code the diff does not show: a supply-chain change.
     for path in (p for s, p in changes if s == "G"):
@@ -113,7 +120,8 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
     # A rename is one changed file: its source ("r"/"d") counts for path rules, not for size.
     files = len({p for s, p in changes if s not in ("r", "d", "G")})
     # A bare carriage return also ends a line in Python and JavaScript, but not for git.
-    lines = sum(1 + a[2].rstrip("\r").count("\r") for a in added_lines) + sum(deleted.values())
+    # Not in a line that is not UTF-8: an image or a font holds that byte by chance.
+    lines = sum(1 + (0 if NOT_UTF8.search(a[2]) else a[2].rstrip("\r").count("\r")) for a in added_lines) + sum(deleted.values())
     for n, unit in ((lines, "lines"), (files, "files")):
         for level in ("high", "medium"):
             limit = policy["size"][f"{level}_{unit}"]
@@ -126,7 +134,8 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
         if any(pattern.search(text) for pattern in patterns):
             # Keep the report useful without including policy values or matched text.
             floors.append(("high", f"possible secret in {path}:{lineno}"))
-        if HIDDEN.search(text):
+        # U+0085 is only two bytes, which images hold by chance. YAML, where it matters, refuses a file that is not UTF-8.
+        if HIDDEN.search(text.replace("\u0085", "") if NOT_UTF8.search(text) else text):
             floors.append(("high", f"hidden Unicode control character in {path}:{lineno}"))
         # As with a submodule, the new content is not in the diff.
         if LFS_OID.fullmatch(text):
@@ -221,13 +230,20 @@ def parse_patch(out):
 
 
 def undone_paths(base, head, changes):
-    """Paths that some commit of base..head changes, but that are not in changes. A merge counts only what it settles itself."""
-    r = subprocess.run(["git", "log", "-c", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff",
-                        "--ignore-submodules=none", f"{base}..{head}", "--"], capture_output=True, check=False)
-    if r.returncode != 0:
-        raise RuntimeError("git log failed")
-    seen = {p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p}
-    return sorted(seen - {p for _, p in changes})
+    """[(status, path)] that differ from the merge base in some commit of the PR, but that are not in changes.
+
+    Only commits that descend from the merge base count: the default branch can be moved to no other commit of the PR.
+    """
+    def git(*args, stdin=b""):
+        return subprocess.run(["git", *args], input=stdin, capture_output=True, check=True).stdout
+
+    start = git("merge-base", base, head).split()[0]
+    commits = git("rev-list", "--ancestry-path", f"{start.decode()}..{head}", "--").split()
+    # "<commit> <start>" compares the two trees, whatever the commit's real parents are.
+    out = git("diff-tree", "--stdin", "--no-commit-id", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none",
+              stdin=b"".join(c + b" " + start + b"\n" for c in commits))
+    paths = {p for _, p in changes}
+    return sorted({c for c in parse_name_status(out.decode("utf-8", "surrogateescape")) if c[1] not in paths})
 
 
 def git_diff(*args):

@@ -367,11 +367,14 @@ class CliTests(unittest.TestCase):
         app = review("gate-app[bot]", "APPROVED", type="Bot", assoc="NONE")
         secret = rating("high")
         secret["deterministic"]["reasons"] = ["possible secret in a.py:3"]
+        undone = rating("high")
+        undone["deterministic"]["reasons"] = ["changed and undone inside the PR: .github/workflows/x.yml"]
         submodule = rating("high")
         submodule["deterministic"]["reasons"] = ["submodule pointer changed: vendor/lib"]
         cases = (  # (ai_approves, rating, reviews, exit code, the App posts an approval)
             ("none", rating("medium"), [], 1, False),
             ("high", submodule, [], 1, False),
+            ("high", undone, [], 1, False),
             ("none", rating("low"), [], 0, False),
             ("medium", rating("low"), [], 0, True),
             ("medium", rating("medium"), [], 0, True),
