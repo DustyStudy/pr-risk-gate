@@ -8,7 +8,7 @@ From branch `feat/major-bump-approval` (PR 50), on top of v1.5.0 (`1040ab8`). On
 | 2 | A Dependabot major bump gets `MAJOR`, fails with no approval and passes with one | PASS (live) | Fixture PR 91 at `07a9184` |
 | 3 | `MAJOR` is refused without the Dependabot or hashes prompt, and always needs a person | PASS (unit) | `tests/test_ai_rate.py`, `tests/test_gate.py`; a reviewer also ran `decide` over 360 combinations |
 | 4 | The prompts give the right verdict | PASS (offline) | 13 real and edited diffs, twice each, with the gate's model: 26 of 26. Not through the gate itself |
-| 5 | A major bump made by hand, and a tier `ai_approves` does not cover | OPEN | Not run live |
+| 5 | A major bump made by hand needs one person, and two where Claude may not approve | PASS (live), after the release | Fixture PRs 107 and 108 at `c2c6d59`: 0 of 1 and 0 of 2. Not run to a pass (needs a second account). A tier above the one `ai_approves` names is still not run live; it uses the same check as PR 108 |
 | 6 | Security review | PASS | One Claude review and one Codex review (gpt-6-sol). Both found that one checked hash opened `MAJOR` for unchecked bumps in the same PR; fixed in `07a9184`, by the prompt only. The fix had no further independent review |
 | 7 | v1.6.0 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of PR 50; the fixture's caller moves from `07a9184` to it |
 
