@@ -270,13 +270,13 @@ def already_merged(prs, open_prs, head_sha, base_ref):
     """
     return (any(p.get("merged_at") and (p.get("head") or {}).get("sha") == head_sha
                 and (p.get("base") or {}).get("ref") == base_ref for p in prs)
-            and not any((p.get("head") or {}).get("sha") == head_sha for p in open_prs))
+            and not any(p["head"]["sha"] == head_sha for p in open_prs))
 
 
-def shared_commit_failure(open_prs, head_sha):
-    """Failure reason when head_sha is the head of more than one open PR (SPEC rule 9), else None."""
-    n = sum(1 for p in open_prs if p.get("state") == "open" and (p.get("head") or {}).get("sha") == head_sha)
-    return f"commit is the head of {n} open PRs" if n > 1 else None
+def shared_commit_failure(open_prs, head_sha, number):
+    """Failure reason when head_sha is also the head of an open PR other than this one (SPEC rule 9), else None."""
+    others = [p["number"] for p in open_prs if p["head"]["sha"] == head_sha and p["number"] != number]
+    return f"commit is the head of {len(others) + 1} open PRs" if others else None
 
 
 # ---- I/O ----
@@ -308,7 +308,10 @@ def gh_api(args, body=None):
 
 def list_open_prs(repo):
     """Every open PR. Asking for the PRs of one commit (commits/SHA/pulls) leaves out open PRs from forks."""
-    return [p for page in gh_api(["--paginate", f"repos/{repo}/pulls?state=open&per_page=100"]) for p in page]
+    pages = gh_api(["--paginate", f"repos/{repo}/pulls?state=open&per_page=100"])
+    if not pages or not all(isinstance(page, list) for page in pages):  # must not read as "no open PRs"
+        raise ValueError("unexpected answer to the open PR list")
+    return [p for page in pages for p in page]
 
 
 def merge_adds_nothing(repo_dir, commit, base_sha):
@@ -391,7 +394,7 @@ def cmd_run(args):
         base = (pr.get("base") or {}).get("ref")
         if base != args.base_ref:  # a pass here must not be reusable for a PR into another base
             raise GateFailure(f"PR targets {base}, not the default branch")
-        reason = shared_commit_failure(open_prs, args.head_sha)
+        reason = shared_commit_failure(open_prs, args.head_sha, args.pr)
         if reason:
             raise GateFailure(reason)
         policy, rating = load_json(args.policy), load_json(args.rating)

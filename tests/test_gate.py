@@ -150,10 +150,10 @@ class DecideTests(unittest.TestCase):
 
 class SharedCommitTests(unittest.TestCase):
     def test_only_open_prs_with_this_head_count(self):
-        others = [pull(state="closed", number=8), pull(sha=OLD, number=9)]
-        self.assertIsNone(gate.shared_commit_failure([], HEAD))
-        self.assertIsNone(gate.shared_commit_failure([pull(), *others], HEAD))
-        self.assertEqual(gate.shared_commit_failure([pull(), pull(number=8), *others], HEAD),
+        others = [pull(sha=OLD, number=9)]
+        self.assertIsNone(gate.shared_commit_failure([], HEAD, 7))
+        self.assertIsNone(gate.shared_commit_failure([pull(), *others], HEAD, 7))
+        self.assertEqual(gate.shared_commit_failure([pull(), pull(number=8), *others], HEAD, 7),
                          "commit is the head of 2 open PRs")
 
 
@@ -589,7 +589,8 @@ class CliTests(unittest.TestCase):
         cases = (("PR targets release, not the default branch", {"pr": pull(base="release")}),
                  ("PR moved or closed", {"pr": pull(sha=OLD)}),
                  ("PR moved or closed", {"pr": pull(state="closed")}),
-                 ("commit is the head of 2 open PRs", {"head_prs": two}))
+                 ("commit is the head of 2 open PRs", {"head_prs": two}),
+                 ("commit is the head of 2 open PRs", {"head_prs": two[1:]}))  # this one merged between the two lookups
         for reason, kwargs in cases:
             with self.subTest(kwargs=kwargs):
                 code, _, calls = self.run_gate("[]", **kwargs)
@@ -634,8 +635,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual([c[0][2:] for c in calls], [["--paginate", f"repos/o/r/commits/{HEAD}/pulls?per_page=100"],
                                                              ["--paginate", "repos/o/r/pulls?state=open&per_page=100"]])
         # A lookup that fails stops the step, so the job posts its failing check.
-        for outputs in ([json.dumps([merged]), "not json"], ["not json", other], [json.dumps([merged]), '{"message":"x"}']):
-            with self.subTest(outputs=outputs), self.assertRaises((ValueError, AttributeError)):
+        for outputs in ([json.dumps([merged]), "not json"], ["not json", other], *([json.dumps([merged]), odd] for odd in ('{"message":"x"}', "", "{}", "[]{}", "[{}]", '[{"head":null}]'))):
+            with self.subTest(outputs=outputs), self.assertRaises((ValueError, LookupError, TypeError)):
                 self.run_main(argv, outputs)
 
     def test_verdict_posted_file_only_after_the_verdict_is_posted(self):
