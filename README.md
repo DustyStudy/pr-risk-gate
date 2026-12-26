@@ -4,9 +4,34 @@
 
 A merge gate that rates each pull request's risk and decides how much extra human review it needs. It can only add review requirements, never remove one. An opt-in setting, `ai_approves`, changes that: Claude's PASS then replaces the human approvals up to a tier you choose ([Claude as the approver](#claude-as-the-approver-opt-in)). The rest of this README describes the default, with the setting off.
 
-How it works, in 48 seconds (narrated, with captions):
+How it works, in a 110-second film (narrated):
 
-https://github.com/user-attachments/assets/5cd05a1f-fd76-4e4f-9e3a-13ead3f0433a
+https://github.com/user-attachments/assets/007e48a9-c78d-47df-97e6-16d77bbdad9a
+
+<details>
+<summary>Transcript</summary>
+
+Every pull request wants the same thing. To get into main. And they arrive faster than anyone can review them closely.
+
+These two look alike. One fixes a typo. The other edits the workflow that ships your releases. Same quick look. Same green tick. And now, your release job runs whatever a stranger pushes. With write access to your repository.
+
+Not every change weighs the same. So, weigh them. PR Risk Gate stands in front of main. It rates each pull request's risk, and decides how many people have to approve it.
+
+First, fixed rules. They check which files it touches. How big it is. Whether tests were deleted, or cut. And whether a new line looks like a secret. Then, Claude reads the diff. Once. With no files, no shell, and no network. The higher rating wins. So Claude can raise the risk, but never lower it.
+
+Low risk needs no human approval. Medium needs one. High needs two. And if security owns the file, it also needs a code owner's sign-off.
+
+Claude has to pass the change itself, too. Remember this one? Claude asks for changes, so the check fails. Even with two approvals. An error, or a timeout, fails it too. Fix it, push again, and it gets a fresh review. Now, it's through.
+
+Your own GitHub App posts the result. The branch ruleset accepts it from nowhere else.
+
+If you choose, Claude's pass can replace human approvals, up to a tier you set. It's off by default. And Claude never merges.
+
+The gate adds review. It doesn't replace GitHub's code owner rule. So keep that switched on. PR Risk Gate. Free, and open source.
+
+The film shows v1.6.0 with the default settings, except the part on `ai_approves`. The pull requests are examples. Their rule ratings, approval counts and check messages come from running this repo's `scripts/risk.py` and `scripts/gate.py`. Claude's verdicts are taken from [Test status](#test-status) and the [eval](docs/AI_RATING_EVAL.md), except for the fixed release workflow, which is an illustration. The code owner sign-off is GitHub's own rule; see [Known limits](#known-limits) for what is not verified about it.
+
+</details>
 
 | Risk tier | Approvals the gate requires | Typical change or additional requirement |
 |---|---:|---|
