@@ -14,8 +14,8 @@ impact you expect (for example, a way to make the gate pass a change it should b
 
 The PR risk gate is a guard against mistakes. It is not a security boundary
 against a determined attacker with write access, and it does not replace human
-review, branch protection or code owner approval. See "Known limits" in
-[README.md](README.md#known-limits) for the documented limits.
+review, branch protection or code owner approval. See
+[Known limits](docs/SECURITY_MODEL.md#known-limits) for the documented limits.
 
 ## Supported versions
 

@@ -1,6 +1,6 @@
 # Release checklist: v1.6.0 (minor)
 
-From branch `feat/major-bump-approval` (PR 50), on top of v1.5.0 (`1040ab8`). One change, README "Changes in v1.6.0": a person's approval can clear a new major version. It loosens the gate. No setup, permission or secret changes. The prompts changed, so cached ratings are not reused.
+From branch `feat/major-bump-approval` (PR 50), on top of v1.5.0 (`1040ab8`). One change, [CHANGELOG.md](CHANGELOG.md): a person's approval can clear a new major version. It loosens the gate. No setup, permission or secret changes. The prompts changed, so cached ratings are not reused.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
@@ -14,7 +14,7 @@ From branch `feat/major-bump-approval` (PR 50), on top of v1.5.0 (`1040ab8`). On
 
 # Release checklist: v1.5.0 (minor)
 
-From branch `feat/v1.5.0` (PR 46), on top of v1.4.1 (`ac4daf6`). README "Changes in v1.5.0" lists the three changes. No setup, permission or secret changes; the gate job may now also reach `pypi.org`. The prompts changed, so cached ratings are not reused.
+From branch `feat/v1.5.0` (PR 46), on top of v1.4.1 (`ac4daf6`). [CHANGELOG.md](CHANGELOG.md) lists the three changes. No setup, permission or secret changes; the gate job may now also reach `pypi.org`. The prompts changed, so cached ratings are not reused.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
@@ -28,7 +28,7 @@ From branch `feat/v1.5.0` (PR 46), on top of v1.4.1 (`ac4daf6`). README "Changes
 
 # Release checklist: v1.4.1 (patch)
 
-From `main` at `45df20a` (squash of PR 48). Ships the fixes from a security review of v1.4.0 (PRs 47 and 48, README "Changes in v1.4.1"). No permission or secret changes. The policy changed, so cached ratings are not reused.
+From `main` at `45df20a` (squash of PR 48). Ships the fixes from a security review of v1.4.0 (PRs 47 and 48, [CHANGELOG.md](CHANGELOG.md)). No permission or secret changes. The policy changed, so cached ratings are not reused.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
@@ -37,12 +37,12 @@ From `main` at `45df20a` (squash of PR 48). Ships the fixes from a security revi
 | 3 | A change undone inside the PR, and an LFS pointer, rate high, and Claude's PASS does not approve them | PASS (live) | Fixture PRs 97 and 98 |
 | 4 | Merge-base check, bot push, fork PR on the same commit, Dependabot push entries | PASS (unit) | `tests/test_gate.py`; not run live |
 | 5 | No rating is lower than in v1.4.0 | PASS | 947 merged PRs from 10 repos rated with both |
-| 6 | Security review | PASS | Three rounds, each finding re-tested by a second reviewer, and two Codex reviews (gpt-6-sol). No confirmed High or Medium finding is open. The round 3 fixes had no further independent review. What is not closed is in README "Known limits" |
+| 6 | Security review | PASS | Three rounds, each finding re-tested by a second reviewer, and two Codex reviews (gpt-6-sol). No confirmed High or Medium finding is open. The round 3 fixes had no further independent review. What is not closed is in [Known limits](docs/SECURITY_MODEL.md#known-limits) |
 | 7 | v1.4.1 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of the release PR; the fixture's caller moves from `45df20a` to it |
 
 # Release checklist: v1.4.0 (minor)
 
-From `main` at `9041322` (squash of PR 42). Ships the opt-in Claude approver, the Dependabot prompt, and the fixes merged since v1.3.2 (README "Changes in v1.4.0"). `ai_approves` defaults to `none`, which keeps the v1.3.2 approval rules and token permissions.
+From `main` at `9041322` (squash of PR 42). Ships the opt-in Claude approver, the Dependabot prompt, and the fixes merged since v1.3.2 ([CHANGELOG.md](CHANGELOG.md)). `ai_approves` defaults to `none`, which keeps the v1.3.2 approval rules and token permissions.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
@@ -76,7 +76,7 @@ Patch release for residual risk R5, from `main` at `0663609` (squash of PR 27, b
 |---|---|---|---|
 | 1 | Unit tests, lint and CI | PASS | 116 tests OK in an `ubuntu:24.04` container; CI (lint, tests, gitleaks, zizmor, Trivy, CodeQL) green on PR 27 at its final commit |
 | 2 | Gate job egress blocked and proven live | PASS | Fixture PR 70, caller pinned to `207949c`: gate run https://github.com/DustyStudy/factory-test-target/actions/runs/47357990047 passed; harden-runner logged calls only to the four allowed endpoints and blocked none; no telemetry call |
-| 3 | Trigger still fires on a public repo | PASS | GitHub blocks `pull_request_target` on public repos by default since 2026-12-02; with a repository Actions event policy allowing it, `pr-trigger` ran and fired the gate. Documented in README Known limits |
+| 3 | Trigger still fires on a public repo | PASS | GitHub blocks `pull_request_target` on public repos by default since 2026-12-02; with a repository Actions event policy allowing it, `pr-trigger` ran and fired the gate. Documented in [Known limits](docs/SECURITY_MODEL.md#known-limits) |
 | 4 | v1.3.1 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of the release PR; the fixture's caller moves from the branch pin `207949c` to the tag's commit |
 
 The v1.3.0 checklist below is unchanged except for R5 and G3, now FIXED.
@@ -122,9 +122,9 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 | B2 | `risk.py` passed `-M` to the raw diff but not the patch diff; with `diff.renames=false` a renamed, shrunk test missed its high floor | Codex review | FIXED in `8ac0fc2` |
 | B3 | `ai_rate.sh` had no CLI timeout; a hang ran into the 15-minute job timeout instead of the fail-closed fallback (SPEC rule 3) | Codex review | FIXED in `8ac0fc2` |
 | G1 | The workflow failure step hard-codes the check name instead of reading `policy.check_name`; a renamed check would leave an old success standing | Gate reviewer | Latent (names match). FIXED by a test that pins the two together (`test_workflow_failure_step_uses_the_policy_check_name`, fails when they differ) |
-| G2 | An outsider's fork PR whose head is the same commit as an open same-repository PR makes the gate post a failure on that commit | Gate reviewer | Blocks merges, never allows one. Documented in README Known limits |
+| G2 | An outsider's fork PR whose head is the same commit as an open same-repository PR makes the gate post a failure on that commit | Gate reviewer | Blocks merges, never allows one. Documented in [Known limits](docs/SECURITY_MODEL.md#known-limits) |
 | G3 | The job holding both keys runs harden-runner with `egress-policy: audit`, so a compromised npm package could send the Anthropic key out | Gate reviewer | Residual risk R5. FIXED: blocked, proven on live run 47357990047 |
-| G4 | A re-run of a gate run from before a pin upgrade uses the older gate | Gate reviewer | Needs write access. Documented in README Known limits |
+| G4 | A re-run of a gate run from before a pin upgrade uses the older gate | Gate reviewer | Needs write access. Documented in [Known limits](docs/SECURITY_MODEL.md#known-limits) |
 | N1 | Envelope JSON with `NaN` accepted by jq | Codex review | Not a bug: the envelope is written by the CLI, not by the model or the PR |
 
 ## Residual risks for review
@@ -133,7 +133,7 @@ Status: PASS, FIXED (failing at the baseline, fixed here), OPEN (needs a live ru
 - **R2. The eval and the gate ran different CLI versions** (2.1.330 against the pinned 2.1.317). Unchanged.
 - **R3. An AI reason can quote a secret that is in the diff.** FIXED in v1.3.2 (PR 29): `gate.py` redacts the displayed AI reason and the cache marker with the policy's `secret_patterns` plus a fallback for long opaque tokens (32+ characters). The prompt and the rating are unchanged, so the eval evidence stands. Limit: a short or unusual secret can still slip through.
 - **R5. Egress is audited, not blocked, in the gate job.** FIXED and proven live: the gate job runs `egress-policy: block` with `allowed-endpoints` `api.anthropic.com:443 api.github.com:443 github.com:443 registry.npmjs.org:443`, the endpoints harden-runner logged on live run 46912944774 (which installed Claude Code and called the model). That run's only other call, Claude Code telemetry to `http-intake.logs.us5.datadoghq.com`, is turned off with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the AI step; the prompt, model, flags and `ai_rate.sh` are unchanged. `test_gate_job_blocks_egress_to_the_allow_list` pins the list. Live proof 2026-12-04: fixture PR 70 with the caller pinned to 207949c; gate run https://github.com/DustyStudy/factory-test-target/actions/runs/47357990047 passed, and harden-runner logged calls only to the four endpoints (claude to api.anthropic.com, no telemetry call) and blocked none. The `ci.yml` jobs hold no secrets and stay on `egress-policy: audit`.
-- **R4. Code-owner approval is not proven to hold a security-owned change** (README "Known limits", PR #47). Needs a second maintainer.
+- **R4. Code-owner approval is not proven to hold a security-owned change** ([Known limits](docs/SECURITY_MODEL.md#known-limits), PR #47). Needs a second maintainer.
 
 ## Checks that used mocks
 

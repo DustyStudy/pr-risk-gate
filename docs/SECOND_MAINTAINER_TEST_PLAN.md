@@ -2,7 +2,7 @@
 
 Live tests that need a second person. Nothing here has been run. Each "Expected" is what the code and GitHub's documentation say should happen. Where GitHub's own behaviour is the thing under test (T1, T1c, T5), it is the result hoped for, not a known one.
 
-Run them on the [integration fixture](https://github.com/DustyStudy/factory-test-target), never on a repo that matters. Results go into README "Test status" as they come out, including the failures.
+Run them on the [integration fixture](https://github.com/DustyStudy/factory-test-target), never on a repo that matters. Results go into [Test status](TEST_STATUS.md) as they come out, including the failures.
 
 | Test | Question | Needs |
 |---|---|---|
@@ -77,7 +77,7 @@ Setup: ruleset R0, CODEOWNERS C1.
 4. **Author** merges. Record the merge commit.
 
 Pass: blocked in steps 1 and 2, and mergeable only after step 3.
-Fail: `CLEAN` or merged before Maintainer 2 approved. The code-owner rule is then not enforced at a count of 0. Go to T1b, and set the native count to 1 in README Setup step 6.
+Fail: `CLEAN` or merged before Maintainer 2 approved. The code-owner rule is then not enforced at a count of 0. Go to T1b, and set the native count to 1 in [Setup](SETUP.md) step 6.
 
 ## T1b: the same with native count 1
 
@@ -97,7 +97,7 @@ Set **Required approvals back to 0** before the next test.
 
 ## T1c: the author is one of two owners, native count 0
 
-This is the team shape README Setup step 5 asks for. Run it only if T1 passed.
+This is the team shape [Setup](SETUP.md) step 5 asks for. Run it only if T1 passed.
 
 Setup: ruleset R0. CODEOWNERS C2, changed the same way as in "Before you start" step 4:
 ```
@@ -109,7 +109,7 @@ Steps and expected results are those of T1.
 | T1 | T1c | What it means |
 |---|---|---|
 | blocked | blocked | The rule holds at a count of 0. PR #47 merged because its author was the only owner. Keep the count at 0 and keep at least two owners per path |
-| blocked | not blocked | An author who is a code owner satisfies the rule alone. Set the native count to 1. With more than two collaborators, that approval can then come from someone who is not a code owner: say so in README |
+| blocked | not blocked | An author who is a code owner satisfies the rule alone. Set the native count to 1. With more than two collaborators, that approval can then come from someone who is not a code owner: say so in [Known limits](SECURITY_MODEL.md#known-limits) |
 | not blocked | not run | The rule is not enforced at a count of 0. Set the native count to 1 |
 
 Leave C2 in place for T2 to T4.
@@ -173,7 +173,7 @@ Pass: the check fails below the required count and passes at it, and both merges
 
 ## T5: failed mint, stale success, native rule still blocks
 
-When the App token cannot be minted, the gate can post nothing, and an earlier success stays the newest check from the App (README "Known limits"). This test checks the mitigation: GitHub's own code-owner rule must still block a security-owned PR whose gate success is stale and wrong.
+When the App token cannot be minted, the gate can post nothing, and an earlier success stays the newest check from the App ([Known limits](SECURITY_MODEL.md#known-limits)). This test checks the mitigation: GitHub's own code-owner rule must still block a security-owned PR whose gate success is stale and wrong.
 
 The repository owner runs the steps that change the App ID. It tests a wrong App ID only, not a GitHub App outage or a rotated key.
 
@@ -196,7 +196,7 @@ Setup: the native configuration that T1 to T1c showed to hold (ruleset R0, or R0
    Expected: the gate mints the token and posts **failure**, `0/1`, newer than the stale success. **BLOCKED**. **Record.** Close the PR.
 
 Pass: blocked in steps 3 and 4 while the App's newest check is a success, and a failure replaces it in step 6.
-Fail: `CLEAN` or merged in step 3 or 4. The native rule then does not cover a stale success, and README "Known limits" must say so.
+Fail: `CLEAN` or merged in step 3 or 4. The native rule then does not cover a stale success, and [Known limits](SECURITY_MODEL.md#known-limits) must say so.
 
 Not covered: a PR on unowned paths. Nothing but the stale success decides there, and an earlier live run already showed such a PR as `CLEAN` ([PR #46](https://github.com/DustyStudy/factory-test-target/pull/46)). That is the documented limit.
 
@@ -212,7 +212,7 @@ Not covered: a PR on unowned paths. Nothing but the stale success decides there,
    ```
    Check that enforcement is Active and the bypass list is empty.
 5. Remove the collaborator access of Maintainer 2 and Maintainer 3, unless they stay as maintainers.
-6. Update README "Test status": one row per test with the PR links, the run links and the result, and remove what was tested from "Not tested live". If T1 or T1c failed, change the native count in README Setup step 6 and SPEC "Manual setup" in the same change.
+6. Update [Test status](TEST_STATUS.md): one row per test with the PR links, the run links and the result, and remove what was tested from "Not tested live". If T1 or T1c failed, change the native count in [Setup](SETUP.md) step 6 and SPEC "Manual setup" in the same change.
 
 ## Result sheet
 
