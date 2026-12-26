@@ -16,7 +16,7 @@ Report as Important, with the file and line, any change that:
 
 ## What broke before
 
-Use these as the bar for "Important"; each one shipped and was fixed later (README "Changes in" and the PRs).
+Use these as the bar for "Important"; each one shipped and was fixed later ([CHANGELOG.md](CHANGELOG.md) and the PRs).
 
 - Code that CI or dev tooling runs (`Makefile`, local `action.yml`, `conftest.py`, `.claude/`, package-manager config) rated low and could merge with no human (#35).
 - The cached rating was not bound to the merge base, so a moved base reused an old rating (#35).
