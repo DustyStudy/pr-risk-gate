@@ -123,7 +123,7 @@ Then one model call that sees only the diff is the approval. A bug it misses, or
 ## Good to know
 
 - **It guards against mistakes.** It is not a security boundary against a determined attacker with write access, and it does not replace human review, branch protection, code owners or your tests.
-- **A security-owned change has merged with zero reviews** on the test repo, under GitHub's code-owner rule with a required count of 0, which is the count the setup uses. The cause is [not known yet](docs/SECURITY_MODEL.md#known-limits). Do not rely on this setup to hold security-owned changes until that is tested. A solo maintainer cannot meet the code-owner rule at all.
+- **GitHub's code-owner rule is not proven to hold at a required count of 0,** which is the count the setup uses. On the test repo a security-owned change by its only code owner merged with zero reviews, and [the cause is not known yet](docs/SECURITY_MODEL.md#known-limits). Do not rely on this setup to hold security-owned changes until that is tested. A solo maintainer cannot meet the code-owner rule at all.
 - **Prompt injection is contained, not solved.** A hostile diff can make Claude say "low" and "PASS". If the rules also rate it low, it merges with no human.
 - **An older pass can stand.** If a run is force-cancelled, or the App token cannot be created, a success already on that commit stays.
 - **Diffs over 60,000 bytes always fail,** and only same-repository pull requests into the default branch can pass.
