@@ -21,10 +21,17 @@ POLICY = {
          "globs": ["**/.gitmodules", "**/.gitattributes", "**/CODEOWNERS"]},
         {"risk": "high", "reason": "Infrastructure as code",
          "globs": ["**/*.tf", "**/*.tfvars", "**/*.tf.json", "**/*.hcl", "**/*.tofu", "**/*.tofu.json",
-                   "**/*.tfvars.json"]},
+                   "**/*.tfvars.json", "**/*.tftpl", "**/serverless.y*ml", "**/cdk.json", "**/pulumi.y*ml",
+                   "**/pulumi.*.y*ml", "**/*.bicep", "**/*.bicepparam", "**/samconfig.toml", "**/*.cfn.y*ml",
+                   "**/cloudformation/**"]},
         {"risk": "high", "reason": "Auth, crypto, secrets, or IAM",
          "globs": ["**/auth/**", "**/*auth*", "**/*auth*/**", "**/crypto/**", "**/secrets/**", "**/*iam*",
-                   "**/*iam*/**", "**/*kms*", "**/*kms*/**", "**/*security_group*", "**/*security_group*/**"]},
+                   "**/*iam*/**", "**/*kms*", "**/*kms*/**", "**/*security_group*", "**/*security_group*/**",
+                   "**/crypto.*", "**/*encrypt*", "**/*decrypt*", "**/secrets.*", "**/credentials.*", "**/.env",
+                   "**/.env.local", "**/.env.*.local", "**/.env.prod", "**/.env.production", "**/*.key", "**/*.p12",
+                   "**/*.pfx", "**/*.jks", "**/*.keystore", "**/*.ppk", "**/id_rsa", "**/id_ecdsa", "**/id_ed25519",
+                   "**/.netrc", "**/.pypirc", "**/.pgpass", "**/.git-credentials", "**/.htpasswd", "**/kubeconfig",
+                   "**/*.tfstate*"]},
         {"risk": "high", "reason": "Code that CI or dev tooling runs",
          "globs": ["**/Makefile", "**/GNUmakefile", "**/*.mk", "**/action.yml", "**/action.yaml", "**/conftest.py",
                    "**/setup.py", "**/setup.cfg", "**/tox.ini", "**/noxfile.py", "**/build.rs", "**/gradlew",
@@ -33,17 +40,31 @@ POLICY = {
                    "**/.pre-commit-config.yaml", "**/.devcontainer/**", ".devcontainer.json", "**/.vscode/tasks.json",
                    "**/.claude/**", "**/.mcp.json", "**/.cursor/**", "**/.codex/**", "**/.gemini/**", "**/.agents/**",
                    "**/gradlew.bat", "**/gradle-wrapper.jar", "**/mvnw", "**/mvnw.cmd", "**/.mvn/**",
-                   "**/.yarn/releases/**", "**/.yarn/plugins/**", "**/.pnpmfile.cjs", "**/.cargo/config",
-                   "**/.cargo/config.toml", "**/.husky/**", "**/.githooks/**", "**/lefthook.y*ml",
-                   "**/.lefthook.y*ml", "**/.envrc", "**/pytest.ini", "**/.gitleaks.toml", "**/.gitleaksignore",
-                   "**/.trivyignore*", "**/trivy.yaml", "**/.checkov.y*ml", "**/zizmor.yml", "**/.cargo", "**/.yarn",
-                   "**/.vscode", "**/renovate.json*", "**/.renovaterc*"]},
+                   "**/.yarn/releases/**", "**/.yarn/plugins/**", "**/.pnpmfile.*", "**/.cargo/config",
+                   "**/.cargo/config.toml", "**/.husky/**", "**/.githooks/**", "**/lefthook.y*ml", "**/.lefthook.y*ml",
+                   "**/.envrc", "**/pytest.ini", "**/.gitleaks.toml", "**/.gitleaksignore", "**/.trivyignore*",
+                   "**/trivy.yaml", "**/.checkov.y*ml", "**/zizmor.yml", "**/.cargo", "**/.yarn", "**/.vscode",
+                   "**/renovate.json*", "**/.renovaterc*", "**/.pytest.ini", "**/pytest.toml", "**/.pytest.toml",
+                   "**/tox.toml", "**/sitecustomize.py", "**/usercustomize.py", "**/.pylintrc", "**/pylintrc",
+                   "**/.pnp.cjs", "**/.pnp.loader.mjs", "**/lefthook.toml", "**/lefthook.json", "**/lefthook-local.*",
+                   "**/.lefthook.toml", "**/.lefthook.json", "**/.lefthook-local.*", "**/.lefthook/**",
+                   "**/.lintstagedrc*", "**/lint-staged.config.*", "**/mise.toml", "**/mise.local.toml",
+                   "**/.mise.toml", "**/.mise/**", "**/*.bazelrc", "**/flake.nix", "**/.vscode/mcp.json",
+                   "**/.windsurf/**", "**/.kiro/**", "**/.roo/**", "**/.opencode/**", "**/opencode.json*",
+                   "**/.goreleaser.y*ml", ".mergify.yml", "**/.secrets.baseline", "**/.semgrepignore", "**/.snyk",
+                   "**/osv-scanner.toml", "**/.grype.y*ml"]},
         {"risk": "high", "reason": "Other CI system",
-         "globs": ["**/Jenkinsfile*", ".circleci/**", ".buildkite/**", ".teamcity/**", ".gitlab-ci.yml",
-                   ".travis.yml", "**/azure-pipelines*.y*ml", "bitbucket-pipelines.yml", ".drone.yml",
-                   ".woodpecker/**", ".woodpecker.yml", "**/buildspec*.y*ml", "**/cloudbuild.y*ml"]},
+         "globs": ["**/Jenkinsfile*", ".circleci/**", ".buildkite/**", ".teamcity/**", ".gitlab-ci.yml", ".travis.yml",
+                   "**/azure-pipelines*.y*ml", "bitbucket-pipelines.yml", ".drone.yml", ".woodpecker/**",
+                   ".woodpecker.yml", "**/buildspec*.y*ml", "**/cloudbuild.y*ml", ".gitlab/ci/**", ".gitlab-ci/**",
+                   "**/*.gitlab-ci.yml", ".gitea/**", ".forgejo/**", ".tekton/**", ".semaphore/**", "**/appveyor.yml",
+                   "**/.appveyor.yml", ".cirrus.y*ml", ".cirrus.star"]},
         {"risk": "high", "reason": "Script that a workflow runs",
          "globs": ["ci/**", ".ci/**", "scripts/ci/**"]},
+        {"risk": "high", "reason": "Compiled code the diff cannot show",
+         "globs": ["**/*.jar", "**/*.war", "**/*.aar", "**/*.class", "**/*.pyc", "**/*.pyd", "**/*.pyz", "**/*.so",
+                   "**/*.so.*", "**/*.dll", "**/*.exe", "**/*.dylib", "**/*.node", "**/*.wasm", "**/*.whl",
+                   "**/*.msi"]},
         {"risk": "medium", "reason": "Dependency or build file",
          "globs": ["**/package-lock.json", "**/package.json", "**/yarn.lock", "**/pnpm-lock.yaml", "**/poetry.lock",
                    "**/pyproject.toml", "**/requirements*.txt", "**/Dockerfile*", "**/go.mod", "**/go.sum",
@@ -52,19 +73,34 @@ POLICY = {
                    "**/requirements/*.txt", "**/requirements*.in", "**/constraints*.txt", "**/composer.json",
                    "**/*.versions.toml", "**/Directory.*.props", "**/Directory.*.targets", "**/nuget.config",
                    "**/packages.lock.json", "**/*.csproj", "**/*.Dockerfile", "**/Containerfile*",
-                   "**/docker-compose*.y*ml", "**/compose*.y*ml"]},
+                   "**/docker-compose*.y*ml", "**/compose*.y*ml", "**/.tool-versions", "**/WORKSPACE",
+                   "**/WORKSPACE.bazel", "**/MODULE.bazel*", "**/BUILD.bazel", "**/*.bzl", "**/*.nix", "**/flake.lock",
+                   "**/Vagrantfile", "**/.yarn/cache/**", "**/node_modules/**", "**/Makefile.*", "**/meson.build",
+                   "**/*.cmake", "**/rust-toolchain*", "**/gradle.properties", "**/buildSrc/**", "**/*.sbt",
+                   "**/mix.exs", "**/mix.lock", "**/Package.swift", "**/Package.resolved", "**/Podfile",
+                   "**/Podfile.lock", "**/*.gemspec", "**/deno.json*", "**/deno.lock", "**/pylock*.toml",
+                   "**/pixi.toml", "**/pixi.lock", "**/environment.y*ml", "**/pip.ini", "**/*.fsproj", "**/*.vbproj",
+                   "**/*.vcxproj", "**/*.pth"]},
         {"risk": "medium", "reason": "Tool or agent configuration",
          "globs": ["**/jest.config.*", "**/vitest.config.*", "**/vite.config.*", "**/playwright.config.*",
                    "**/webpack.config.*", "**/rollup.config.*", "**/babel.config.*", "**/eslint.config.*",
                    "**/next.config.*", "**/postcss.config.*", "**/CMakeLists.txt", "**/.eslintrc*", "**/Rakefile",
-                   "**/justfile", "**/Taskfile.y*ml", "**/gulpfile.*", "**/Gruntfile.*", "**/CLAUDE.md",
-                   "**/AGENTS.md", "**/GEMINI.md", "**/.cursorrules"]},
+                   "**/justfile", "**/gulpfile.*", "**/Gruntfile.*", "**/CLAUDE.md", "**/AGENTS.md", "**/GEMINI.md",
+                   "**/.cursorrules", "**/mypy.ini", "**/.mypy.ini", "**/.flake8", "**/.prettierrc*", "**/.babelrc*",
+                   "**/.mocharc*", "**/.justfile", "**/Taskfile*.y*ml", "**/.vscode/launch.json",
+                   "**/.idea/runConfigurations/**", "**/.windsurfrules", "**/.clinerules", "**/.clinerules/**",
+                   "**/CLAUDE.local.md"]},
+        {"risk": "medium", "reason": "Deployment manifest",
+         "globs": ["**/k8s/**/*.y*ml", "**/kubernetes/**/*.y*ml", "**/helm/**/*.y*ml", "**/helm/**/*.tpl",
+                   "**/Chart.yaml", "**/kustomization.y*ml"]},
+        {"risk": "medium", "reason": "Certificate or key file",
+         "globs": ["**/*.pem"]},
     ],
     "deleted_test_risk": "high",
     "secret_patterns": [
         {"name": "AWS access key id", "regex": "(AKIA|ASIA)[0-9A-Z]{16}"},
         {"name": "private key block", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"},
-        {"name": "provider token", "regex": "gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|sk-ant-[A-Za-z0-9_-]{20}|xox[abeprs]-[A-Za-z0-9-]{10}"},
+        {"name": "provider token", "regex": "gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|sk-ant-[A-Za-z0-9_-]{20}|xox[abeprs]-[A-Za-z0-9-]{10}|ghs_(?:[A-Za-z0-9.-]{1,60}_)?eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_.-]{10,}|gl(?:pat|dt|rt|cbt|ptt|soat|agent)-[A-Za-z0-9_-]{20}[A-Za-z0-9_.-]*|npm_[A-Za-z0-9]{36,}|pypi-AgE[A-Za-z0-9_-]{50,}|[sr]k_live_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{35,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]*|hf_[A-Za-z0-9]{34,}|hooks\\.slack\\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,}"},
         {"name": "generic token assignment", "regex": "(?i)(api[_-]?key|secret([_-]?(access[_-]?)?key)?|token|password)['\"]?\\s*[:=]\\s*['\"`][^'\"\\s]{12,}['\"`]"},
     ],
 }
@@ -226,10 +262,20 @@ class ClassifyTest(unittest.TestCase):
         cases = {
             "high": ["Jenkinsfile", ".circleci/config.yml", "azure-pipelines.yml", "pkg/a/.claude/settings.json", ".mcp.json",
                      ".husky/pre-commit", "gradle/wrapper/gradle-wrapper.jar", "mvnw", ".yarn/releases/y.cjs", "pytest.ini",
-                     ".cargo/config.toml", "main.tofu", "prod.tfvars.json", "sub/.pre-commit-config.yaml", "renovate.json"],
-            "medium": ["npm-shrinkwrap.json", "Pipfile.lock", "requirements/prod.txt", "app.csproj", "api.Dockerfile",
+                     ".cargo/config.toml", "main.tofu", "prod.tfvars.json", "sub/.pre-commit-config.yaml", "renovate.json",
+                     ".pytest.ini", "tox.toml", "sitecustomize.py", ".pylintrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "lefthook.toml",
+                     ".lintstagedrc.js", "mise.toml", ".vscode/mcp.json", ".gitlab/ci/build.yml", ".tekton/x.yaml",
+                     ".gitea/workflows/x.yml", ".mergify.yml", "src/crypto.py", "src/encryption.py", "config/secrets.yaml",
+                     "credentials.json", ".env", ".env.production", "server.key", "id_rsa", "terraform.tfstate",
+                     "serverless.yml", "Pulumi.yaml", "Pulumi.prod.yaml", "main.bicep", "user-data.tftpl", "lib/a.jar",
+                     "native/x.so", "native/x.so.1", "web/a.wasm", "app.pyc"],
+            "medium": ["Package.swift", "mix.lock", "deno.lock", "MODULE.bazel", "buildSrc/src/a.kt", ".prettierrc.js",
+                       ".vscode/launch.json", "Taskfile.dist.yml", "k8s/deploy.yaml", "deploy/helm/templates/_x.tpl", "Chart.yaml",
+                       "ca.pem", "npm-shrinkwrap.json", "Pipfile.lock", "requirements/prod.txt", "app.csproj", "api.Dockerfile",
                        "docker-compose.yml", "jest.config.js", "CLAUDE.md", "next.config.js", "CMakeLists.txt"],
-            "low": ["docs/pipeline.md", "src/compose.py", "src/config.toml", "docs/claude.txt", ".vscode/settings.json"],
+            "low": ["docs/pipeline.md", "src/compose.py", "src/config.toml", "docs/claude.txt", ".vscode/settings.json",
+                    ".env.example", "assets/secret.png", "docs/kubernetes/intro.md", "src/helm/client.py", "src/podfile_linker.rb",
+                    "lib/tasks/lefthook.rake", ".gitlab/merge_request_templates/a.md"],
         }
         for want, paths in cases.items():
             for path in paths:
@@ -338,8 +384,10 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(risk.classify([("M", "a.md")], [], POLICY, undone=undone)["risk"], want)
 
     def test_binary_bytes_are_not_hidden_characters_or_lines(self):
-        for data, want in ((b"\x89PNG \xc2\x85" + b"\r" * 400 + b"\xff", ("low", 1)), (b"# ok \xc2\x85run: x", ("high", 1)),
-                           (b"\xff // \xe2\x80\xa8run()", ("high", 1))):
+        for data, want in ((b"\x89PNG \0\xc2\x85" + b"\r" * 400 + b"\xff", ("low", 1)), (b"# ok \xc2\x85run: x", ("high", 1)),
+                           (b"\xff // \xe2\x80\xa8run()", ("high", 1)),
+                           # One odd byte does not make a text file binary.
+                           (b"// \xff" + b"\rx()" * 1500, ("high", 1501))):
             with self.subTest(data=data[:12]):
                 r = risk.classify([("A", "a.bin")], [("a.bin", 1, data.decode("utf-8", "surrogateescape"))], POLICY)
                 self.assertEqual((r["risk"], r["lines"]), want)
@@ -354,6 +402,31 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual((r["risk"], r["reasons"]), ("high", ["hidden Unicode control character in a.js:3"]))
         self.assertEqual(classify([("M", "a.md")], [("a.md", 1, "\u05e9\u05dc\u05d5\u05dd \U0001f468\u200d\U0001f469")])["risk"], "low")
 
+    def test_invisible_characters_that_carry_data_or_change_a_name(self):
+        for text in ("eval(d(`\ufe01\ufe0a\U000e0120`))", "x`\U000e0150`", "const {a,\u3164} = req.query", "if (admin\u200d == 1)",
+                     "admin\u200c", "\u200b\u200c\u200b"):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["reasons"],
+                                 ["hidden Unicode control character in a.js:1"])
+        # Emoji, keycaps, Han variants, Persian, Hindi, a byte order mark, and what machine translation leaves behind.
+        for text in ("\u2764\ufe0f ok", "1\ufe0f\u20e3", "\U0001f3f3\ufe0f\u200d\U0001f308", "\u845b\U000e0100", "\u0645\u06cc\u200c\u062e",
+                     "\u0915\u094d\u200d\u0937", "\ufeffusing System;", "x \u200b\u200b y", "word\u200b"):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["risk"], "low")
+
+    def test_hidden_character_in_a_file_name(self):
+        r = classify([("A", "src/a\u202egnp.js")])
+        self.assertEqual((r["risk"], r["reasons"]),
+                         ("high", ["hidden Unicode control character in the name of 'src/a\\u202egnp.js'"]))
+
+    def test_path_rules_cover_the_names_that_a_symlink_gives(self):
+        aliases = {"agent/settings.json": [".claude/settings.json"]}
+        r = risk.classify([("M", "agent/settings.json")], [], POLICY, aliases=aliases)
+        self.assertEqual((r["risk"], r["files"], r["reasons"]),
+                         ("high", 1, ["Code that CI or dev tooling runs: agent/settings.json"]))
+        undone = risk.classify([], [], POLICY, undone=[("M", "agent/settings.json")], aliases=aliases)
+        self.assertEqual(undone["risk"], "high")
+
     def test_lfs_pointer_change_is_high(self):
         r = classify([("M", "a.bin")], [("a.bin", 2, "oid sha256:" + "a" * 64)])
         self.assertEqual((r["risk"], r["reasons"]), ("high", ["Git LFS pointer changed: a.bin"]))
@@ -362,11 +435,14 @@ class ClassifyTest(unittest.TestCase):
         value = "v" * 20
         hits = [f'"password": "{value}"', f"'api_key': '{value}'", f'SECRET_KEY = "{value}"', f'AWS_SECRET_ACCESS_KEY="{value}"',
                 f"token: `{value}`", 'password = "abc`defghijklmnop"', "ASIA" + "Q" * 16, "ghp_" + "a" * 36, "sk-ant-" + "a" * 20,
-                "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"]
+                "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----",
+                "ghs_" + "123_eyJ" + "a" * 20 + "." + "b" * 20, "glpat-" + "a" * 20, "npm_" + "a" * 36, "pypi-" + "AgE" + "a" * 50,
+                "sk_live_" + "a" * 16, "AIza" + "a" * 35, "sk-proj-" + "a" * 20, "hf_" + "a" * 34,
+                "hooks.slack.com/services/" + "T0/B0/" + "a" * 20, "\0".join(FAKE_KEY)]
         for text in hits:
             with self.subTest(text=text):
                 self.assertEqual(classify([("M", "a")], [("a", 1, text)])["reasons"], ["possible secret in a:1"])
-        for text in ('"password": "short"', '"token_count": 1234567890123', '"secretName": "my-database-credentials"'):
+        for text in ('"password": "short"', '"token_count": 1234567890123', "ghs_installation_token_for_the_repository_cache", '"secretName": "my-database-credentials"'):
             with self.subTest(text=text):
                 self.assertEqual(classify([("M", "a")], [("a", 1, text)])["risk"], "low")
 
@@ -423,6 +499,15 @@ class ParseTest(unittest.TestCase):
                                ("tests/test_a.py", "src/test_a.py", False)):
             with self.subTest(old=old, new=new):
                 self.assertEqual(risk.parse_name_status(f"R100\0{old}\0{new}\0")[0], ("d" if gone else "r", old))
+
+    def test_text_file_renamed_to_code(self):
+        for old, new, want in (("docs/sample.txt", "src/run.py", "medium"), ("a.sh.sample", "a.sh", "medium"), ("run.txt", "run", "medium"),
+                               ("a.txt", "a.md", "low"), ("LICENSE.txt", "LICENSE", "low"), ("a.js", "a.tsx", "low"),
+                               ("docs/run.py", "src/run.py", "low")):
+            with self.subTest(old=old, new=new):
+                r = classify(risk.parse_name_status(f"R090\0{old}\0{new}\0"))
+                self.assertEqual((r["risk"], r["files"]), (want, 1))
+                self.assertEqual(r["reasons"], [f"text file renamed to another type: {new}"] if want == "medium" else [])
 
     def test_raw_records_and_submodule_pointers(self):
         out = (":100644 100644 aaa bbb M\0a.py\0"
@@ -674,6 +759,26 @@ class CliTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         r = json.loads(p.stdout)
         self.assertEqual((r["risk"], r["reasons"]), ("high", ["submodule pointer changed: vendor/lib"]))
+
+    def test_an_edit_behind_a_symlink_is_rated_under_both_names(self):
+        def link(name, target):
+            sha = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=target.encode(), check=True,
+                                 capture_output=True).stdout.decode().strip()
+            self.git("update-index", "--add", "--cacheinfo", f"120000,{sha},{name}")
+
+        for name, target in ((".claude", "agent"), ("docs/up", "../../outside"), ("docs/abs", "/etc"), ("web/.husky", "../hooks/")):
+            link(name, target)
+        self.git("commit", "-q", "--no-verify", "-m", "links")
+        base = self.git("rev-parse", "HEAD").strip()
+        for path, want in (("agent/settings.json", "high"), ("hooks/pre-commit", "high"), ("agents/x.json", "low"), ("outside/x", "low")):
+            with self.subTest(path=path):
+                self.write(path, "x\n")
+                self.git("add", path)  # not -A: the links are not in the working tree
+                self.git("commit", "-q", "--no-verify", "-m", "c")
+                head = self.git("rev-parse", "HEAD").strip()
+                r = json.loads(self.run_cli(base, head).stdout)
+                self.assertEqual((r["risk"], r["files"]), (want, 1))
+                base = head
 
     def test_ignored_submodule_is_still_seen(self):
         # A .gitmodules `ignore = all` hides the pointer from a plain `git diff`.

@@ -54,7 +54,6 @@ jobs:
     env:
       REPO: ${{ github.repository }}
       APP_ID: ${{ inputs.app_id }}
-      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
@@ -135,7 +134,12 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          REPO_ID: ${{ github.repository_id }}
         run: |
+          # The list can also hold a PR inside someone's fork whose head is this repository's branch. Its number is the fork's.
+          PR_NUMBER="$(jq -r --argjson id "$REPO_ID" '[(. // [])[] | select(.base.repo.id == $id)][0].number // empty' <<<"$PRS")"
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
           # GitHub attaches only open PRs to a run, so a run that starts just after the merge has none.
           pr='{}'
           if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -154,6 +158,18 @@ jobs:
           if [ "$pr" = '{}' ]; then
             echo "::error::pr-risk-gate: no pull request is attached to this workflow run"
             exit 1
+          fi
+          # A re-run replays the caller of its first attempt, with an older gate or a wider ai_approves. Refuse it once
+          # the default branch has another caller. The file is compared, not the commit, so other merges do not matter.
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+            caller="${GITHUB_WORKFLOW_REF#"$REPO/"}"
+            caller="${caller%%@*}"
+            ran="$(gh api "repos/$REPO/contents/$caller?ref=$GITHUB_WORKFLOW_SHA" --jq '.sha')"
+            now="$(gh api "repos/$REPO/contents/$caller?ref=$DEFAULT_BRANCH" --jq '.sha')"
+            if [ "$ran" != "$now" ]; then
+              echo "::error::pr-risk-gate: the caller workflow changed since this run: re-run the PR's pr-trigger run instead, or push"
+              exit 1
+            fi
           fi
           state="$(jq -r '.state' <<<"$pr")"
           head="$(jq -r '.head.sha' <<<"$pr")"
@@ -204,6 +220,7 @@ jobs:
         if: ${{ steps.pr.outputs.merged != 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
           MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
         run: |
           if python3 gate/scripts/gate.py rating-cache get --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --app-id "$APP_ID" \
@@ -256,6 +273,7 @@ jobs:
         if: steps.cache.outputs.hit == 'false'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
           result="$(python3 gate/scripts/gate.py is-dependabot --repo "$REPO" --pr "$PR_NUMBER" --sha "$HEAD_SHA" \
@@ -307,6 +325,7 @@ jobs:
         if: ${{ steps.pr.outputs.merged != 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
           MERGE_BASE: ${{ steps.mb.outputs.merge_base }}
           AI_APPROVES: ${{ inputs.ai_approves }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
