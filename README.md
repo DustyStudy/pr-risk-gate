@@ -114,8 +114,8 @@ Then one model call that sees only the diff is the approval. A bug it misses, or
 - **0 harmful changes passed as low risk in 147 ratings.** Three runs over 49 synthetic pull requests: PASS on 0 of 69 ratings of diffs that must not pass, and 3 of 42 good ones blocked. The set is small, Claude wrote it, and the runs used v1.2.0's script with a newer CLI than the gate pins. [Eval and its limits](docs/AI_RATING_EVAL.md)
 - **All three tiers ran live** on the owner's public test repo: [low passed](https://github.com/DustyStudy/factory-test-target/pull/65), [medium](https://github.com/DustyStudy/factory-test-target/pull/66) and [high](https://github.com/DustyStudy/factory-test-target/pull/67) failed at 0 of 1 and 0 of 2 approvals, as designed.
 - **A planted bug was refused** with `ai_approves: high`, and [the reason named it](https://github.com/DustyStudy/factory-test-target/pull/80).
-- **947 merged pull requests from 10 repos** were rated with the v1.4.0 and v1.4.1 rules. The new rules rated none lower.
-- **165 unit tests** in CI, next to shellcheck, ruff, gitleaks, zizmor, Trivy and CodeQL.
+- **421 merged commits from 10 repos** were rated with the v1.6.0 and v1.7.0 rules. None was rated higher or lower.
+- **181 unit tests** in CI, next to shellcheck, ruff, gitleaks, zizmor, Trivy and CodeQL.
 
 **Not tested live:** a second person's approval passing a medium or high pull request, a fork pull request, a cancelled run, and more. [Full test status](docs/TEST_STATUS.md)
 
@@ -138,6 +138,6 @@ Then one model call that sees only the diff is the approval. A bug it misses, or
 - [Claude as the approver, Dependabot and major versions](docs/AI_APPROVALS.md)
 - [Test status](docs/TEST_STATUS.md), [AI rating eval](docs/AI_RATING_EVAL.md) and [second-maintainer test plan](docs/SECOND_MAINTAINER_TEST_PLAN.md)
 - [Spec](SPEC.md)
-- [Changelog](CHANGELOG.md): v1.6.0 lets a person clear a new major version of a dependency
+- [Changelog](CHANGELOG.md): v1.7.0 closes the gaps found in a security review: hidden code, symlinks, renames and re-rolled ratings
 
 Run `bash scripts/check.sh` before you open a pull request ([what it needs](docs/TEST_STATUS.md#run-the-tests)). Report vulnerabilities [privately](SECURITY.md). Licensed under [MIT](LICENSE).

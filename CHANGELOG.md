@@ -2,7 +2,7 @@
 
 What changed in each release, and what to do when you upgrade. Pin the caller to a release's full commit SHA.
 
-## Unreleased
+## v1.7.0 (2027-01-02)
 
 Security fixes from a review of v1.6.0. Each gap below was shown with a script before it was closed.
 

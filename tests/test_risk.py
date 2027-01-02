@@ -408,10 +408,15 @@ class ClassifyTest(unittest.TestCase):
 
     def test_line_ends_that_only_pip_knows(self):
         for name in ("requirements.txt", "app/constraints-dev.txt", "requirements.in"):
-            for end in "\r\v\f\x1c":
+            for end in "\r\v\f\x1c\x85\udc85\0":
                 with self.subTest(name=name, end=end):
                     self.assertIn(f"hidden Unicode control character in {name}:1",
                                   classify([("M", name)], [(name, 1, f"a==1 # ok{end}evil==1")])["reasons"])
+
+    def test_a_page_break_is_not_hidden(self):
+        for name, text in (("Makefile.in", "\x0c"), ("config.h.in", "a\x0cb"), ("CMakeLists.txt", "\x0c"), ("requirements.txt", "a==1\x0c\r")):
+            with self.subTest(name=name):
+                self.assertNotIn("hidden", " ".join(classify([("M", name)], [(name, 1, text)])["reasons"]))
 
     def test_hidden_unicode_is_high(self):
         for char in ("\u202e", "\u2066", "\U000e0041", "\u2028", "\u2029", "\u0085"):
@@ -422,14 +427,16 @@ class ClassifyTest(unittest.TestCase):
     def test_invisible_characters_that_carry_data_or_change_a_name(self):
         for text in ("eval(d(`\ufe01\ufe0a\U000e0120`))", "x`\U000e0150`", "const {a,\u3164} = req.query", "if (admin\u200d == 1)",
                      "admin\u200c", "\u200b\u200c\u200b", "admin\u200d\u200d == 1", "admin\ufe0f", "admin\u034f", "a1\ufe0f", "a\u200d\ufe0f", "a\u200d\u034f",
-                     "d(`\U000e0200`)", "d(`\U000e0080`)", "d(`\u206a`)", "d(`\ufe01\u200b\ufe02`)", "d(`\u034f\u180b\u034f`)", "a\u180b", "a\u17b4"):
+                     "d(`\U000e0200`)", "d(`\U000e0080`)", "d(`\u206a`)", "d(`\ufe01\u200b\ufe02`)", "d(`\u034f\u180b\u034f`)", "d(`\u200e\u200f\u200e`)", "d(`\u061c\u200e\u061c`)", "d(`\u00ad\u200b\u00ad`)",
+                     "a\u180b", "a\u17b4"):
             with self.subTest(text=ascii(text)):
                 self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["reasons"],
                                  ["hidden Unicode control character in a.js:1"])
         # Emoji, keycaps, Han variants, Persian, Hindi, a byte order mark, and what machine translation leaves behind.
         for text in ("\u2764\ufe0f ok", "1\ufe0f\u20e3", "\U0001f3f3\ufe0f\u200d\U0001f308", "\u845b\U000e0100", "\u0645\u06cc\u200c\u062e",
                      "\u0915\u094d\u200d\u0937", "\ufeffusing System;", "x \u200b\u200b y", "word\u200b", "x \u200b\u200b\u200b y", '"PDF\u061c"',
-                     "#\ufe0f\u20e3", "\u2764\ufe0f\u200d\U0001f525"):
+                     "#\ufe0f\u20e3", "\u2764\ufe0f\u200d\U0001f525", "\u2764\ufe0f\u200b\u200b x",
+                     "\u0627\u200f \u200e(1)\u061c"):
             with self.subTest(text=ascii(text)):
                 self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["risk"], "low")
 
@@ -823,6 +830,16 @@ class CliTest(unittest.TestCase):
                 r = json.loads(self.run_cli(base, head).stdout)
                 self.assertEqual((r["risk"], r["files"]), (want, 1), r)
                 base = head
+
+    def test_a_symlink_changed_and_restored_is_high(self):
+        self.link("dl", "docs")
+        self.git("commit", "-q", "--no-verify", "-m", "a")
+        base = self.git("rev-parse", "HEAD").strip()
+        for target in ("/etc", "docs"):
+            self.link("dl", target)
+            self.git("commit", "-q", "--no-verify", "-m", target)
+        r = json.loads(self.run_cli(base, self.git("rev-parse", "HEAD").strip()).stdout)
+        self.assertEqual((r["risk"], r["files"], set(r["reasons"])), ("high", 0, {"changed and undone inside the PR: dl"}))
 
     def test_a_symlink_to_the_root_names_every_file(self):
         self.link(".claude", ".")

@@ -33,8 +33,9 @@ HIDDEN = re.compile(
     "|(?<![\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff])[\U000e0100-\U000e01ef]"  # normal after a Han character
     # Two different ones. Machine translation leaves the same one twice.
     "|(?P<zw>[\u200b-\u200d\u2060-\u2064\ufeff])(?!(?P=zw))[\u200b-\u200d\u2060-\u2064\ufeff]"
-    # Three in a row that are not all the same, of any kind.
-    "|(?!(?P<one>.)(?P=one)(?P=one))[\u200b-\u200d\u2060-\u2064\ufeff\ufe00-\ufe0f\u034f\u17b4\u17b5\u180b-\u180d\u180f]{3}"
+    # Three in a row that are not all the same, of any kind. The same one twice after an emoji is what translation leaves.
+    "|(?!(?P<one>.)(?P=one)(?P=one)|\ufe0f(?P<two>.)(?P=two))"
+    "[\u00ad\u034f\u061c\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2060-\u2065\ufe00-\ufe0f\ufeff\ufff9-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a]{3}"
     "|(?<=[0-9A-Za-z_$])[\u200c\u200d]+(?=[\x00-\x7f\u034f\u17b4\u17b5\u180b-\u180d\u180f\ufe00-\ufe0f]|$)"
     "|(?<=[0-9A-Za-z_$])[\ufe00-\ufe0f](?!\u20e3)"  # with U+20E3 it is a keycap emoji
     "|(?<=[0-9A-Za-z_$])[\u034f\u17b4\u17b5\u180b-\u180d\u180f]")
@@ -155,7 +156,7 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
     # The diff hides these. If the default branch moves to a commit of this PR, what is undone here is undone there.
     for status, path in undone:
         risks = [rule["risk"] for rule in policy["path_rules"] if rule_hit(rule, path, aliases)]
-        risks += ["high"] * (status == "G") + [policy["deleted_test_risk"]] * is_test_path(path)
+        risks += ["high"] * (status in ("G", "O")) + [policy["deleted_test_risk"]] * is_test_path(path)
         if risks:
             floors.append((max(risks, key=LEVELS.index), f"changed and undone inside the PR: {path}"))
     paths = [p for s, p in changes if s not in ("X", "O")]
@@ -204,21 +205,24 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
         if any(pattern.search(plain) for pattern in patterns):
             # Keep the report useful without including policy values or matched text.
             floors.append(("high", f"possible secret in {path}:{lineno}"))
-        # U+0085 and U+034F are only two bytes, which images hold by chance. YAML, where the first matters, refuses a file that
-        # is not UTF-8.
-        binary = extension(path) in BINARY_EXTENSIONS
+        if LFS_OID.fullmatch(text):
+            # As with a submodule, the new content is not in the diff.
+            floors.append(("high", f"Git LFS pointer changed: {path}"))
+        # An image or an archive holds any of these by chance. Under a name that runs, it would be rated as renamed.
+        if extension(path) in BINARY_EXTENSIONS:
+            continue
+        # U+0085 is only two bytes, so other encodings hold it too. YAML, where it matters, refuses a file that is not UTF-8.
         seen = text.replace("\u0085", "") if NOT_UTF8.search(text) else text
-        seen = seen.replace("\u034f", "") if binary else seen
         # A bare carriage return ends a line, and a comment, in Python and JavaScript. Git and most viewers show one line.
-        # Prose may hold one, unless a tool reads it: pip ends a line of requirements.txt at each of these characters.
+        # Prose may hold one, unless a tool reads it: pip ends a line of requirements.txt at each of these characters, and it
+        # reads UTF-16 (the NUL), where others do not show. At the edge of a line they hide nothing: a page break.
         prose = extension(path) in PROSE_EXTENSIONS or path.rpartition("/")[2].lower() in PASSIVE_NAMES
-        line_end = not binary and (path in covered or not prose) and re.search(
-            "[\r\v\f\x1c-\x1e]" if prose or extension(path) == "in" else "\r", plain.rstrip("\r"))
+        if path in covered and (prose or extension(path) == "in"):
+            line_end = re.search("[\0\r\v\f\x1c-\x1e\x85\udc85]", text.rstrip("\r").strip("\v\f"))
+        else:
+            line_end = not prose and "\r" in plain.rstrip("\r")
         if HIDDEN.search(seen) or line_end:
             floors.append(("high", f"hidden Unicode control character in {path}:{lineno}"))
-        # As with a submodule, the new content is not in the diff.
-        if LFS_OID.fullmatch(text):
-            floors.append(("high", f"Git LFS pointer changed: {path}"))
 
     # LEVELS.index raises on an unknown risk value in the policy: fail closed.
     risk = LEVELS[max([LEVELS.index(r) for r, _ in floors], default=0)]
@@ -314,7 +318,7 @@ def parse_patch(out):
 def undone_paths(base, head, changes):
     """[(status, path)] that differ from the merge base in some commit of the PR, but that are not in changes.
 
-    Only commits that descend from the merge base count: the default branch can be moved to no other commit of the PR.
+    A symlink gives ("O", path) too: it may have led anywhere. Only commits that descend from the merge base count: the default branch can be moved to no other commit of the PR.
     """
     def git(*args, stdin=b""):
         return subprocess.run(["git", *args], input=stdin, capture_output=True, check=True).stdout
@@ -324,8 +328,11 @@ def undone_paths(base, head, changes):
     # "<commit> <start>" compares the two trees, whatever the commit's real parents are.
     out = git("diff-tree", "--stdin", "--no-commit-id", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none",
               stdin=b"".join(c + b" " + start + b"\n" for c in commits))
+    raw = out.decode("utf-8", "surrogateescape")
+    tok = raw.split("\0")
+    links = [("O", path) for meta, path in zip(tok[::2], tok[1::2], strict=False) if meta.split()[1] == "120000"]
     paths = {p for _, p in changes}
-    return sorted({c for c in parse_name_status(out.decode("utf-8", "surrogateescape")) if c[1] not in paths})
+    return sorted({c for c in [*parse_name_status(raw), *links] if c[1] not in paths})
 
 
 def link_aliases(head, paths):
@@ -396,7 +403,8 @@ def main():
         added, deleted, deleted_code = parse_patch(git_diff("-U0", "-M", rng))
         undone = undone_paths(a.base, a.head, changes)
         aliases, marks = link_aliases(a.head, {p for _, p in [*changes, *undone]})
-        result = classify([*changes, *marks], added, policy, deleted, deleted_code, undone, aliases)
+        changed = {p for _, p in changes}
+        result = classify([*changes, *(m for m in marks if m[1] in changed)], added, policy, deleted, deleted_code, undone, aliases)
     # Fail closed: any git, policy or parse error fails the gate with one stderr line and exit 1.
     # A policy file of the wrong shape can raise almost anything, so the catch stays broad.
     except Exception as error:  # noqa: BLE001
