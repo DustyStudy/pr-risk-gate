@@ -229,6 +229,17 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(gate.parse_marker(p["output"]["text"]), {**r, "pr": 7, "policy": gate.policy_id(POLICY), "base": BASE})
         self.assertEqual(gate.build_check_payload(POLICY, 7, HEAD, r, {"b", "c"}, True, "high", 2, merge_base=BASE)["conclusion"], "success")
 
+    def test_a_rating_of_any_size_is_cached(self):
+        unseen = "hidden Unicode control character in z.py:1"
+        for reasons in (["Infrastructure as code: " + "\u202e" * 70000], ["<\U0001f468" * 40000 + str(i) for i in range(3000)] + [unseen]):
+            r = rating("medium", "low", "CHANGES")
+            r["deterministic"]["reasons"] = reasons
+            p = gate.build_check_payload(POLICY, 7, "a" * 40, r, [], False, "medium", 1, merge_base=BASE)
+            self.assertLessEqual(len(p["output"]["text"]), gate.TEXT_LIMIT)
+            marker = gate.parse_marker(p["output"]["text"])
+            self.assertEqual((marker["ai"]["verdict"], marker["pr"]), ("CHANGES", 7))
+            self.assertEqual(unseen in marker["deterministic"]["reasons"], unseen in reasons)
+
     def test_ai_reason_is_redacted_in_summary_and_marker(self):
         with open(os.path.join(gate.HERE, "..", "policy", "policy.json")) as fh:
             policy = {**POLICY, "secret_patterns": json.load(fh)["secret_patterns"]}

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
@@ -100,7 +101,7 @@ POLICY = {
     "secret_patterns": [
         {"name": "AWS access key id", "regex": "(AKIA|ASIA)[0-9A-Z]{16}"},
         {"name": "private key block", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"},
-        {"name": "provider token", "regex": "gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|sk-ant-[A-Za-z0-9_-]{20}|xox[abeprs]-[A-Za-z0-9-]{10}|ghs_(?:[A-Za-z0-9.-]{1,60}_)?eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_.-]{10,}|gl(?:pat|dt|rt|cbt|ptt|soat|agent)-[A-Za-z0-9_-]{20}[A-Za-z0-9_.-]*|npm_[A-Za-z0-9]{36,}|pypi-AgE[A-Za-z0-9_-]{50,}|[sr]k_live_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{35,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]*|hf_[A-Za-z0-9]{34,}|hooks\\.slack\\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,}"},
+        {"name": "provider token", "regex": "gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|sk-ant-[A-Za-z0-9_-]{20}|xox[abeprs]-[A-Za-z0-9-]{10}|ghs_(?:[A-Za-z0-9.-]{1,60}_)?eyJ[A-Za-z0-9_-]{10,500}\\.[A-Za-z0-9_.-]{10,}|gl(?:pat|dt|rt|cbt|ptt|soat|agent)-[A-Za-z0-9_-]{20}[A-Za-z0-9_.-]*|npm_[A-Za-z0-9]{36,}|pypi-AgE[A-Za-z0-9_-]{50,}|[sr]k_live_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{35,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]*|hf_[A-Za-z0-9]{34,}|hooks\\.slack\\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,}"},
         {"name": "generic token assignment", "regex": "(?i)(api[_-]?key|secret([_-]?(access[_-]?)?key)?|token|password)['\"]?\\s*[:=]\\s*['\"`][^'\"\\s]{12,}['\"`]"},
     ],
 }
@@ -384,17 +385,24 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(risk.classify([("M", "a.md")], [], POLICY, undone=undone)["risk"], want)
 
     def test_binary_bytes_are_not_hidden_characters_or_lines(self):
-        for data, want in ((b"\x89PNG \0\xc2\x85" + b"\r" * 400 + b"\xff", ("low", 1)), (b"# ok \xc2\x85run: x", ("high", 1)),
-                           (b"\xff // \xe2\x80\xa8run()", ("high", 1)),
-                           # One odd byte does not make a text file binary.
-                           (b"// \xff" + b"\rx()" * 1500, ("high", 1501))):
+        for name, data, want in (("a.PNG", b"\x89PNG \0\xc2\x85x\xcd\x8fx\xd8\x9c" + b"\r" * 400 + b"\xff", ("low", 1)),
+                                 ("a.js", b"# ok \xc2\x85run: x", ("high", 1)), ("a.js", b"\xff // \xe2\x80\xa8run()", ("high", 1)),
+                                 # Node runs this, so content never makes a file binary here.
+                                 ("a.js", b"// \0\xff" + b"\rx()" * 1500, ("high", 1501)), ("a.js", b"// \0\xff\rx()", ("high", 2))):
             with self.subTest(data=data[:12]):
-                r = risk.classify([("A", "a.bin")], [("a.bin", 1, data.decode("utf-8", "surrogateescape"))], POLICY)
+                r = risk.classify([("A", name)], [(name, 1, data.decode("utf-8", "surrogateescape"))], POLICY)
                 self.assertEqual((r["risk"], r["lines"]), want)
 
     def test_bare_carriage_returns_count_as_lines(self):
         self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r" * 1500)])["risk"], "high")
         self.assertEqual(classify([("M", "a.py")], [("a.py", 1, "x\r")])["lines"], 1)  # CRLF file
+
+    def test_a_bare_carriage_return_hides_code(self):
+        for name, text, want in (("a.py", "# ok\rrun()", "high"), ("a.py", "# ok\r", "low"), ("a.py", "# ok\\rrun()", "low"),
+                                 ("a.txt", "10%\r20%", "low")):
+            with self.subTest(name=name, text=text):
+                r = classify([("M", name)], [(name, 1, text)])
+                self.assertEqual((r["risk"], r["reasons"]), (want, [f"hidden Unicode control character in {name}:1"] if want == "high" else []))
 
     def test_hidden_unicode_is_high(self):
         for char in ("\u202e", "\u2066", "\U000e0041", "\u2028", "\u2029", "\u0085"):
@@ -404,7 +412,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_invisible_characters_that_carry_data_or_change_a_name(self):
         for text in ("eval(d(`\ufe01\ufe0a\U000e0120`))", "x`\U000e0150`", "const {a,\u3164} = req.query", "if (admin\u200d == 1)",
-                     "admin\u200c", "\u200b\u200c\u200b"):
+                     "admin\u200c", "\u200b\u200c\u200b", "admin\u200d\u200d == 1", "admin\ufe0f", "admin\u034f", "a\u061c", "a\u180b", "a\u17b4"):
             with self.subTest(text=ascii(text)):
                 self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["reasons"],
                                  ["hidden Unicode control character in a.js:1"])
@@ -445,6 +453,11 @@ class ClassifyTest(unittest.TestCase):
         for text in ('"password": "short"', '"token_count": 1234567890123', "ghs_installation_token_for_the_repository_cache", '"secretName": "my-database-credentials"'):
             with self.subTest(text=text):
                 self.assertEqual(classify([("M", "a")], [("a", 1, text)])["risk"], "low")
+
+    def test_a_long_hostile_line_is_searched_in_time(self):
+        start = time.monotonic()
+        classify([("M", "a")], [("a", 1, "ghs_" + "eyJ" * 100000), ("a", 2, "ghs_eyJ" * 40000), ("a", 3, "a\u200d" * 50000 + "\u00e9")])
+        self.assertLess(time.monotonic() - start, 10)
 
     def test_secret_hits_do_not_leak_the_value(self):
         token = "tok" + "9" * 20
@@ -501,13 +514,15 @@ class ParseTest(unittest.TestCase):
                 self.assertEqual(risk.parse_name_status(f"R100\0{old}\0{new}\0")[0], ("d" if gone else "r", old))
 
     def test_text_file_renamed_to_code(self):
-        for old, new, want in (("docs/sample.txt", "src/run.py", "medium"), ("a.sh.sample", "a.sh", "medium"), ("run.txt", "run", "medium"),
+        for old, new, want in (("a.txt", "a.html", "medium"), ("a.md", "a.mdx", "medium"), ("a.html", "a.js", "medium"), ("a.html", "a.mdx", "low"),
+                               ("a.html", "a.txt", "low"), ("x.sh.disabled", "x.sh", "medium"), ("a.tmpl", "a.py", "medium"),
+                               ("docs/sample.txt", "src/run.py", "medium"), ("a.sh.sample", "a.sh", "medium"), ("run.txt", "run", "medium"),
                                ("a.txt", "a.md", "low"), ("LICENSE.txt", "LICENSE", "low"), ("a.js", "a.tsx", "low"),
                                ("docs/run.py", "src/run.py", "low")):
             with self.subTest(old=old, new=new):
                 r = classify(risk.parse_name_status(f"R090\0{old}\0{new}\0"))
                 self.assertEqual((r["risk"], r["files"]), (want, 1))
-                self.assertEqual(r["reasons"], [f"text file renamed to another type: {new}"] if want == "medium" else [])
+                self.assertEqual(r["reasons"], [f"text file under a name of another type: {new}"] if want == "medium" else [])
 
     def test_raw_records_and_submodule_pointers(self):
         out = (":100644 100644 aaa bbb M\0a.py\0"
@@ -760,14 +775,14 @@ class CliTest(unittest.TestCase):
         r = json.loads(p.stdout)
         self.assertEqual((r["risk"], r["reasons"]), ("high", ["submodule pointer changed: vendor/lib"]))
 
-    def test_an_edit_behind_a_symlink_is_rated_under_both_names(self):
-        def link(name, target):
-            sha = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=target.encode(), check=True,
-                                 capture_output=True).stdout.decode().strip()
-            self.git("update-index", "--add", "--cacheinfo", f"120000,{sha},{name}")
+    def link(self, name, target):
+        sha = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=target.encode(), check=True,
+                             capture_output=True).stdout.decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", f"120000,{sha},{name}")
 
+    def test_an_edit_behind_a_symlink_is_rated_under_both_names(self):
         for name, target in ((".claude", "agent"), ("docs/up", "../../outside"), ("docs/abs", "/etc"), ("web/.husky", "../hooks/")):
-            link(name, target)
+            self.link(name, target)
         self.git("commit", "-q", "--no-verify", "-m", "links")
         base = self.git("rev-parse", "HEAD").strip()
         for path, want in (("agent/settings.json", "high"), ("hooks/pre-commit", "high"), ("agents/x.json", "low"), ("outside/x", "low")):
@@ -779,6 +794,31 @@ class CliTest(unittest.TestCase):
                 r = json.loads(self.run_cli(base, head).stdout)
                 self.assertEqual((r["risk"], r["files"]), (want, 1))
                 base = head
+
+    def test_a_new_or_moved_symlink_is_rated_by_what_it_brings_in(self):
+        for path in ("tools/ci/deploy.sh", "notes/run.txt", "docs/a.md", "deep/.claude/settings.json"):
+            self.write(path, "x\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-verify", "-m", "files")
+        base = self.git("rev-parse", "HEAD").strip()
+        for name, target, want in (("scripts", "tools", "high"), ("run.py", "notes/run.txt", "medium"), ("README", "docs/a.md", "low"),
+                                   ("x", "docs", "low"), ("y", "deep", "high"), ("gone", "nowhere", "low"), ("self", "self", "low")):
+            with self.subTest(name=name):
+                self.link(name, target)
+                self.git("commit", "-q", "--no-verify", "-m", "link")
+                head = self.git("rev-parse", "HEAD").strip()
+                r = json.loads(self.run_cli(base, head).stdout)
+                self.assertEqual((r["risk"], r["files"]), (want, 1), r)
+                base = head
+
+    def test_a_symlink_to_the_root_names_every_file(self):
+        self.link(".claude", ".")
+        self.git("commit", "-q", "--no-verify", "-m", "link")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("settings.json", "x\n")
+        self.git("add", "settings.json")
+        self.git("commit", "-q", "--no-verify", "-m", "c")
+        self.assertEqual(json.loads(self.run_cli(base, self.git("rev-parse", "HEAD").strip()).stdout)["risk"], "high")
 
     def test_ignored_submodule_is_still_seen(self):
         # A .gitmodules `ignore = all` hides the pointer from a plain `git diff`.

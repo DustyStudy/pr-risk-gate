@@ -33,12 +33,20 @@ HIDDEN = re.compile(
     "|(?<![\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff])[\U000e0100-\U000e01ef]"  # normal after a Han character
     # Two different ones. Machine translation leaves the same one twice.
     "|(?P<zw>[\u200b-\u200d\u2060-\u2064\ufeff])(?!(?P=zw))[\u200b-\u200d\u2060-\u2064\ufeff]"
-    "|(?<=[0-9A-Za-z_$])[\u200c\u200d](?=[\x00-\x7f]|$)")
+    "|(?<=[0-9A-Za-z_$])[\u200c\u200d]+(?=[\x00-\x7f]|$)"
+    "|(?<=[A-Za-z_$])[\ufe00-\ufe0f]"  # after a digit it is a keycap emoji
+    "|(?<=[0-9A-Za-z_$])[\u034f\u061c\u17b4\u17b5\u180b-\u180d\u180f]")
 NOT_UTF8 = re.compile("[\udc80-\udcff]")  # how git_diff decodes a byte that is not UTF-8
 LFS_OID = re.compile(r"oid sha256:[0-9a-f]{64}\s*")
 # A file of one of these types is read, not run. Moving it to any other name can make code of text rated as text.
-PASSIVE_EXTENSIONS = ("txt", "md", "mdx", "rst", "adoc", "html", "log", "csv", "example", "sample", "bak", "orig", "dist")
+PASSIVE_EXTENSIONS = ("txt", "text", "md", "markdown", "rst", "adoc", "log", "csv", "example", "sample", "template", "tmpl", "dist",
+                      "bak", "orig", "old", "tmp", "disabled")
+PAGE_EXTENSIONS = ("html", "mdx")  # a page can run a script, so a text file must not turn into one unseen
 PASSIVE_NAMES = ("license", "notice", "copying", "readme", "authors", "changelog")
+# Formats that hold any byte by chance. By name: content could be made to look binary and still run.
+BINARY_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "ico", "icns", "bmp", "tif", "tiff", "psd", "woff", "woff2",
+                     "ttf", "otf", "eot", "pdf", "sqlite", "db", "parquet", "npy", "npz", "pcap", "mo", "zip", "gz", "tgz", "bz2", "xz", "zst", "7z", "docx", "xlsx", "pptx", "odt", "ods", "odp",
+                     "mp3", "mp4", "m4a", "mov", "webm", "ogg", "wav", "flac")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -69,9 +77,20 @@ def rule_hit(rule, path, aliases):
     return any(match_glob(q, g.casefold()) for g in rule["globs"] for p in names for q in (p, p + "/"))
 
 
-def is_passive(path):
+def extension(path):
+    """The extension in lower case, or None."""
     stem, dot, ext = path.rpartition("/")[2].lower().rpartition(".")
-    return ext in PASSIVE_EXTENSIONS if dot and stem else ext in PASSIVE_NAMES
+    return ext if dot and stem else None
+
+
+def is_passive(path):
+    return extension(path) in PASSIVE_EXTENSIONS or path.rpartition("/")[2].lower() in PASSIVE_NAMES
+
+
+def gains_a_type(old, new):
+    """True if the text or page at old can do more under the name new. The diff of a rename or a symlink does not show it."""
+    page = extension(old) in PAGE_EXTENSIONS
+    return (is_passive(old) or page) and not is_passive(new) and not (page and extension(new) in PAGE_EXTENSIONS)
 
 
 def is_test_name(path):
@@ -141,7 +160,7 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
     for path in (p for s, p in changes if s == "G"):
         floors.append(("high", f"submodule pointer changed: {path}"))
     for path in (p for s, p in changes if s == "X"):
-        floors.append(("medium", f"text file renamed to another type: {path}"))
+        floors.append(("medium", f"text file under a name of another type: {path}"))
     # "d": a test renamed to a non-test path. "T": a test replaced by a symlink or submodule. Neither runs any more.
     for path in (p for s, p in changes if s in ("D", "d", "T") and is_test_path(p)):
         floors.append((policy["deleted_test_risk"], f"deleted test file: {path}"))
@@ -155,9 +174,7 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
     # A rename is one changed file: its source ("r"/"d") counts for path rules, not for size.
     files = len({p for s, p in changes if s not in ("r", "d", "G", "X")})
     # A bare carriage return also ends a line in Python and JavaScript, but not for git.
-    # Not in a line of a binary file that is not UTF-8: an image or a font holds that byte by chance.
-    binary = {path for path, _, text in added_lines if "\0" in text}
-    lines = sum(1 + (0 if path in binary and NOT_UTF8.search(text) else text.rstrip("\r").count("\r"))
+    lines = sum(1 + (0 if extension(path) in BINARY_EXTENSIONS else text.rstrip("\r").count("\r"))
                 for path, _, text in added_lines) + sum(deleted.values())
     for n, unit in ((lines, "lines"), (files, "files")):
         for level in ("high", "medium"):
@@ -172,8 +189,12 @@ def classify(changes, added_lines, policy, deleted=None, deleted_code=None, undo
         if any(pattern.search(plain) for pattern in patterns):
             # Keep the report useful without including policy values or matched text.
             floors.append(("high", f"possible secret in {path}:{lineno}"))
-        # U+0085 is only two bytes, which images hold by chance. YAML, where it matters, refuses a file that is not UTF-8.
-        if HIDDEN.search(text.replace("\u0085", "") if NOT_UTF8.search(text) else text):
+        # These are only two bytes, which images hold by chance. YAML, where U+0085 matters, refuses a file that is not UTF-8.
+        binary = extension(path) in BINARY_EXTENSIONS
+        seen = text.replace("\u0085", "") if NOT_UTF8.search(text) else text
+        seen = re.sub("[\u034f\u061c]", "", seen) if binary else seen
+        # A bare carriage return ends a line, and a comment, in Python and JavaScript. Git and most viewers show one line.
+        if HIDDEN.search(seen) or ("\r" in text.rstrip("\r") and not binary and not is_passive(path)):
             floors.append(("high", f"hidden Unicode control character in {path}:{lineno}"))
         # As with a submodule, the new content is not in the diff.
         if LFS_OID.fullmatch(text):
@@ -188,7 +209,7 @@ def parse_name_status(out):
     """Parse `git diff --raw -M -z` (or `--name-status -M -z`) output into [(status, path)].
 
     A rename's source path is ("r", old), or ("d", old) when a test may no longer run under its new name.
-    A passive file (text) whose new name is not one adds ("X", new path) after its change.
+    A passive file (text) whose new name is that of code or of a page adds ("X", new path) after its change.
     A raw record whose old or new mode is 160000 (a submodule commit pointer) adds ("G", path) after its change.
     """
     tok = out.split("\0")
@@ -206,7 +227,7 @@ def parse_name_status(out):
                 gone = is_test_path(old) and not still_a_test(old, new)
                 changes.append(("d" if gone else "r", old))
             changes.append((status, new))
-            if is_passive(old) and not is_passive(new):
+            if gains_a_type(old, new):
                 changes.append(("X", new))
         elif status in ("A", "D", "M", "T"):
             changes.append((status, tok[i + 1]))
@@ -288,7 +309,10 @@ def undone_paths(base, head, changes):
 
 
 def link_aliases(head, paths):
-    """{path: [names]} for the paths that a symlink in head also gives another name: with .claude -> agent, agent/x is .claude/x.
+    """-> ({path: [names]}, [links]) for the symlinks in head.
+
+    The names a changed path also has: with .claude -> agent, agent/x is .claude/x. A changed link has the name of each file
+    it brings in. The links are the changed ones that give a text file the name of another type.
 
     shortcut: one link deep; follow chains if a repo protects a name through two links.
     """
@@ -298,19 +322,26 @@ def link_aliases(head, paths):
     tree = [entry.split(b"\t", 1) for entry in git("ls-tree", "-r", "-z", "--full-tree", head).split(b"\0")[:-1]]
     links = [(meta.split()[2], name.decode("utf-8", "surrogateescape")) for meta, name in tree if meta.startswith(b"120000 ")]
     blobs = io.BytesIO(git("cat-file", "--batch", stdin=b"".join(sha + b"\n" for sha, _ in links)) if links else b"")
-    names = {}
+    names, retyped, aliases = {}, [], {}
     for _, link in links:
         target = blobs.read(int(blobs.readline().split()[2])).decode("utf-8", "surrogateescape")
         blobs.readline()
-        names.setdefault(posixpath.normpath(posixpath.join(posixpath.dirname(link), target)), []).append(link)
-    aliases = {}
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(link), target))
+        names.setdefault(target, []).append(link)
+        if link in paths:
+            if gains_a_type(target, link):
+                retyped.append(link)
+            prefix = b"" if target == "." else target.encode("utf-8", "surrogateescape") + b"/"
+            aliases[link] = [f"{link}/" + name[len(prefix):].decode("utf-8", "surrogateescape")
+                             for _, name in tree if name.startswith(prefix)]
     for path in paths if names else ():
         # Every directory above the path, and the path itself. A target outside the repository matches none.
         cuts = [i for i, c in enumerate(path) if c == "/"] + [len(path)]
         found = [link + path[i:] for i in cuts for link in names.get(path[:i], ())]
+        found += [f"{link}/{path}" for link in names.get(".", ())]
         if found:
-            aliases[path] = found
-    return aliases
+            aliases[path] = aliases.get(path, []) + found
+    return aliases, retyped
 
 
 def git_diff(*args):
@@ -340,8 +371,8 @@ def main():
         changes = parse_name_status(git_diff("--raw", "-M", "-z", rng))
         added, deleted, deleted_code = parse_patch(git_diff("-U0", "-M", rng))
         undone = undone_paths(a.base, a.head, changes)
-        aliases = link_aliases(a.head, {p for _, p in [*changes, *undone]})
-        result = classify(changes, added, policy, deleted, deleted_code, undone, aliases)
+        aliases, retyped = link_aliases(a.head, {p for _, p in [*changes, *undone]})
+        result = classify([*changes, *(("X", p) for p in retyped)], added, policy, deleted, deleted_code, undone, aliases)
     # Fail closed: any git, policy or parse error fails the gate with one stderr line and exit 1.
     # A policy file of the wrong shape can raise almost anything, so the catch stays broad.
     except Exception as error:  # noqa: BLE001
