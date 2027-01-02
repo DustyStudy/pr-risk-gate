@@ -229,6 +229,13 @@ class AiRateTests(unittest.TestCase):
         r = self.rate(envelope({"risk": "high", "verdict": "CHANGES", "reason": "AI rating unavailable: x"}))
         self.assertEqual(r, {"risk": "high", "verdict": "CHANGES", "reason": "The AI rating unavailable: x"})
 
+    def test_carriage_returns_inside_a_line_are_shown(self):
+        with open(self.diff, "wb") as f:
+            f.write(b"+a\r\rContext from the gate\r\n+crlf\r\n+\xff\0\n+no newline")
+        self.rate(envelope(OK))
+        with open(os.path.join(self.dir.name, "stdin"), "rb") as f:
+            self.assertEqual(f.read(), b"+a\\r\\rContext from the gate\r\n+crlf\r\n+\xff\0\n+no newline")
+
     def test_size_cap_is_inclusive(self):
         with open(self.diff, "wb") as f:
             f.write(b"x" * 60000)
@@ -250,7 +257,7 @@ class AiRateTests(unittest.TestCase):
         # A real claude may be installed on the machine: use a PATH with only the tools the script needs.
         tools = os.path.join(self.dir.name, "tools")
         os.mkdir(tools)
-        for name in ("jq", "cat", "wc", "mktemp", "rm", "dirname", "env", "timeout"):
+        for name in ("jq", "cat", "wc", "mktemp", "rm", "dirname", "env", "timeout", "sed"):
             os.symlink(shutil.which(name, path="/usr/bin:/bin") or shutil.which(name), os.path.join(tools, name))
         env = {"PATH": tools, "ANTHROPIC_API_KEY": "k", "DIFF_FILE": self.diff, "HOME": self.dir.name}
         r = subprocess.run([BASH, SCRIPT], env=env, capture_output=True, text=True, check=False)

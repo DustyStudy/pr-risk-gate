@@ -12,7 +12,9 @@ RANKS = ("low", "medium", "high")
 MARKER_RE = re.compile(r"<!-- pr-risk-gate-rating: (.*?) -->")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_POLICY = os.path.join(HERE, "..", "policy", "policy.json")
-RATER_FILES = ("risk.py", "ai_rate.sh", "hashes.py",
+# gate.py picks the prompt, the workflow writes the diff, and the lock file pins the CLI.
+RATER_FILES = ("risk.py", "ai_rate.sh", "hashes.py", "gate.py", os.path.join("..", ".github", "workflows", "pr-gate.yml"),
+               os.path.join("..", ".github", "claude-code", "package-lock.json"),
                *(os.path.join("..", "prompts", f) for f in ("risk.md", "dependabot.md", "hashes.md")))
 # How ai_rate.sh starts the reason when it got no answer: a passing fault, so the rating is not cached.
 AI_NO_ANSWER = ("AI rating unavailable", "AI rating disabled")
@@ -21,7 +23,7 @@ TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 # How risk.py starts the reasons that Claude's PASS never covers.
 NOT_FOR_AI = ("possible secret in ", "submodule pointer changed: ", "Git LFS pointer changed: ",
-              "changed and undone inside the PR: ")
+              "changed and undone inside the PR: ", "hidden Unicode control character in ")
 DEFAULT_CHECK_NAME = "pr-risk-gate"  # used when the policy file cannot be read; matches policy.check_name
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 # What gh_api itself raises: gh failed, gh missing, or output that is not JSON.
@@ -111,6 +113,7 @@ def ai_may_approve(rating, final, ai_approves):
 
     Never for a possible secret: a merge publishes it, and a PASS cannot take that back. Nor for content
     that is not in the diff (a submodule or LFS pointer, an undone change), because Claude has not seen it.
+    Nor for hidden characters: the text that is shown is not what runs, and they can carry instructions to Claude.
     """
     return (ai_approves != "none" and RANKS.index(final) <= RANKS.index(ai_approves)
             and not any(str(r).startswith(NOT_FOR_AI) for r in rating["deterministic"].get("reasons") or []))
@@ -191,10 +194,13 @@ LONG_TOKEN = re.compile(r"[A-Za-z0-9_+/=-]{32,}")
 
 
 def redact(text, policy):
-    """text with every policy secret pattern and every long opaque token replaced by [redacted]."""
+    """text with every policy secret pattern and every long opaque token replaced by [redacted].
+
+    With what is attached to it: a pattern can stop at a token's prefix, and the rest is then too short to be a long token.
+    """
     for p in policy.get("secret_patterns") or []:
         text = re.sub(p["regex"], "[redacted]", text)
-    return LONG_TOKEN.sub("[redacted]", text)
+    return re.sub(r"\[redacted\][A-Za-z0-9_+/=-]+", "[redacted]", LONG_TOKEN.sub("[redacted]", text))
 
 
 def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, required, notes=(), *, merge_base):
@@ -390,14 +396,18 @@ def cmd_cache_get(args):
     try:
         policy = load_json(args.policy)
         name = policy["check_name"]
-        pages = gh_api(["--paginate", f"repos/{args.repo}/commits/{args.sha}/check-runs?check_name={quote(name, safe='')}&per_page=100"])
+        pages = gh_api(["--paginate", f"repos/{args.repo}/commits/{args.sha}/check-runs?check_name={quote(name, safe='')}&filter=all&per_page=100"])
         # SPEC rule 9: only the App's own check runs are trusted; a run without app never matches.
         runs = [r for p in pages for r in p["check_runs"]
                 if r["name"] == name and (r.get("app") or {}).get("id") == args.app_id]
-        rating = parse_marker(max(runs, key=lambda r: r["id"])["output"]["text"]) if runs else None
-        if rating and ((rating.pop("pr", None), rating.pop("policy", None), rating.pop("base", None))
-                       == (args.pr, policy_id(policy), args.merge_base)):
-            print(json.dumps(rating, separators=(",", ":")))
+        # The newest one that holds this rating, not the newest of all: a later failure without a rating (a second PR
+        # on the commit, say) would otherwise let the author ask Claude again until it passes.
+        for run in sorted(runs, key=lambda r: r["id"], reverse=True):
+            rating = parse_marker((run.get("output") or {}).get("text"))
+            if rating and ((rating.pop("pr", None), rating.pop("policy", None), rating.pop("base", None))
+                           == (args.pr, policy_id(policy), args.merge_base)):
+                print(json.dumps(rating, separators=(",", ":")))
+                break
     # Cache miss by contract: nothing on stdout, exit 0, caller re-rates.
     # Covers an unreadable policy, a gh error and a response of an unexpected shape.
     except (*GH_ERRORS, LookupError, TypeError, AttributeError) as e:

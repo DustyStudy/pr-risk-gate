@@ -46,6 +46,9 @@ work="$(mktemp -d)" || fallback "AI rating unavailable: no temp dir"
 # `|| true`: under `set -e` a failed cleanup would replace the exit status, and this script always exits 0.
 trap 'rm -rf "$work" || true' EXIT
 
+# A carriage return inside a line would let PR text start a line that does not look like part of the diff. CRLF ends stay.
+LC_ALL=C sed -e 's/\r$/\n/' -e 's/\r/\\r/g' -e 's/\n$/\r/' "$diff_file" > "$work/pr.diff" || fallback "AI rating unavailable: no diff copy"
+
 # Strict: the CLI validates the reply against this schema, and the jq checks below repeat it.
 schema='{"type":"object","properties":{"risk":{"type":"string","enum":["low","medium","high"]},"verdict":{"type":"string","enum":'"$verdicts"'},"reason":{"type":"string"}},"required":["risk","verdict","reason"],"additionalProperties":false}'
 
@@ -57,7 +60,7 @@ rc=0
 timeout -k 10 "$limit" env -u GH_TOKEN claude -p "$prompt" --bare \
   --model "$model" --effort "$effort" --tools "" \
   --max-turns 4 --max-budget-usd "$budget" \
-  --output-format json --json-schema "$schema" < "$diff_file" > "$work/out.json" || rc=$?
+  --output-format json --json-schema "$schema" < "$work/pr.diff" > "$work/out.json" || rc=$?
 jq -c '{is_error, subtype, num_turns, total_cost_usd}' "$work/out.json" >&2 2>/dev/null || true
 # Why the API refused the call (bad key, no credit). Only when nothing was billed: then the text is the API's, not the
 # model's, so it cannot quote the diff. -c keeps it one quoted line. For the log; never read as a rating.

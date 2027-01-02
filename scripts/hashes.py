@@ -5,6 +5,7 @@ is false, which leaves the AI with its ordinary prompt.
 """
 import argparse
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -30,8 +31,9 @@ def may_hold_pip_hashes(text):
     # pip decodes a file by its coding comment, so the option could be spelled in a way that does not show here.
     if any(re.match(r"\s*#.*coding[:=](?!\s*utf-8\b)", line, re.IGNORECASE) for line in text.split("\n")[:2]):
         return True
-    text = re.sub(rf"\\+{LINE_END}\\*", "", text.replace("\0", ""))  # NULs: UTF-16 and UTF-32, which pip knows by the BOM
-    return re.search(r"--h|sha(?:256|384|512):", text) is not None
+    text = re.sub(rf"(?<!\\)\\+{LINE_END}\\*", "", text.replace("\0", ""))  # NULs: UTF-16 and UTF-32, which pip knows by the BOM
+    # pip splits the options like a shell does, so quotes and backslashes may sit inside them.
+    return re.search(r"""-["'\\]*-["'\\]*h|sha(?:256|384|512):""", text) is not None
 
 
 class Unverifiable(Exception):
@@ -70,8 +72,18 @@ def new_pypi(base, head):
     return found
 
 
+def npm_bins(name, bins):
+    """{(command, file), ...} of a package's bin field. A bare string names the command after the package."""
+    if isinstance(bins, str):
+        bins = {name.rpartition("/")[2]: bins}
+    return {(command, posixpath.normpath(path)) for command, path in (bins or {}).items()}
+
+
 def new_npm(base, head):
-    """{(name, version): {integrity, ...}} for each installed package that head adds or changes."""
+    """{(name, version): {integrity, (command, file), ...}} for each installed package that head adds or changes.
+
+    npm links the commands from the lock file, not from the package, so a changed one runs another program.
+    """
     # shortcut: lockfileVersion 3 only (npm 9 and later); older files also hold a second tree. Add it if a repo needs it.
     try:
         old, new = json.loads(base or "{}"), json.loads(head)
@@ -88,7 +100,7 @@ def new_npm(base, head):
                 raise Unverifiable("a new package lock entry is not a plain registry package")
             if not entry["resolved"].startswith(NPM_REGISTRY) or not re.fullmatch(VERSION, entry["version"], re.ASCII):
                 raise Unverifiable("a new package lock entry does not come from the npm registry")
-            found.setdefault((name, entry["version"]), set()).add(entry["integrity"])
+            found.setdefault((name, entry["version"]), set()).update({entry["integrity"], *npm_bins(name, entry.get("bin"))})
         return found
     except (ValueError, LookupError, TypeError, AttributeError) as e:
         raise Unverifiable(f"package lock not understood: {type(e).__name__}") from e
@@ -103,7 +115,7 @@ def npm_hashes(name, version, fetch):
     release = fetch(f"{NPM_REGISTRY}{quote(name, safe='@')}/{quote(version, safe='')}")
     if (release["name"], release["version"]) != (name, version):
         raise Unverifiable("npm answered for another release")
-    return {release["dist"]["integrity"]}
+    return {release["dist"]["integrity"], *npm_bins(name, release.get("bin"))}
 
 
 def verified(files, fetch):
@@ -152,7 +164,7 @@ def main(argv=None):
     try:
         result = verified(changed_files(args.repo_dir, args.base, args.head), fetch_json)
     # Unknown -> not verified, which gets the ordinary prompt. Only the error type: the rest can hold PR text.
-    except (Unverifiable, OSError, subprocess.CalledProcessError, ValueError, LookupError, TypeError) as e:
+    except (Unverifiable, OSError, subprocess.CalledProcessError, ValueError, LookupError, TypeError, AttributeError) as e:
         print(f"package hashes not verified: {e if isinstance(e, Unverifiable) else type(e).__name__}", file=sys.stderr)
         result = False
     print("true" if result else "false")

@@ -2,9 +2,11 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -192,12 +194,13 @@ class PayloadTests(unittest.TestCase):
 
     def test_rater_digest_changes_with_each_rating_file(self):
         # ai_rate.sh holds the model flags, the JSON schema and the validation, so it must be one of them.
-        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "hashes.py", "risk.md", "dependabot.md", "hashes.md"})
+        self.assertEqual({os.path.basename(f) for f in gate.RATER_FILES}, {"risk.py", "ai_rate.sh", "hashes.py", "gate.py", "pr-gate.yml", "package-lock.json",
+                                                                          "risk.md", "dependabot.md", "hashes.md"})
         with tempfile.TemporaryDirectory() as tmp:
             here = os.path.join(tmp, "scripts")
-            os.makedirs(os.path.join(tmp, "prompts"))
             os.mkdir(here)
             for f in gate.RATER_FILES:
+                os.makedirs(os.path.dirname(os.path.join(here, f)), exist_ok=True)
                 with open(os.path.join(gate.HERE, f), "rb") as src, open(os.path.join(here, f), "wb") as dst:
                     dst.write(src.read())
             with mock.patch.object(gate, "HERE", here):
@@ -239,6 +242,10 @@ class PayloadTests(unittest.TestCase):
         self.assertIn("AI: quotes [redacted] and [redacted] and [redacted] here", p["output"]["summary"])
         self.assertEqual(gate.parse_marker(p["output"]["text"])["ai"]["reason"], "quotes [redacted] and [redacted] and [redacted] here")
         self.assertIn(key, r["ai"]["reason"])  # the caller's rating is not changed
+        # A pattern that stops early takes the rest of the token with it.
+        for token in ("xoxb-" + "1" * 12 + "-SecretPartOfTheToken1234", "sk-ant-" + "a" * 20 + "SecretTail0123456789",
+                      "glpat-" + "a" * 20 + ".SecretTail", "ghs_" + "12_eyJ" + "a" * 20 + ".SecretTail0123.b"):
+            self.assertEqual(gate.redact(f"has {token} here", policy), "has [redacted] here")
         self.assertEqual(gate.redact("touches a.py, b.py; low risk", policy), "touches a.py, b.py; low risk")
 
     def test_a_missing_ai_answer_is_not_cached(self):
@@ -465,12 +472,15 @@ class CliTests(unittest.TestCase):
         secret["deterministic"]["reasons"] = ["possible secret in a.py:3"]
         undone = rating("high")
         undone["deterministic"]["reasons"] = ["changed and undone inside the PR: .github/workflows/x.yml"]
+        hidden = rating("high")
+        hidden["deterministic"]["reasons"] = ["hidden Unicode control character in a.py:3"]
         submodule = rating("high")
         submodule["deterministic"]["reasons"] = ["submodule pointer changed: vendor/lib"]
         cases = (  # (ai_approves, rating, reviews, exit code, the App posts an approval)
             ("none", rating("medium"), [], 1, False),
             ("high", submodule, [], 1, False),
             ("high", undone, [], 1, False),
+            ("high", hidden, [], 1, False),
             ("none", rating("low"), [], 0, False),
             ("medium", rating("low"), [], 0, True),
             ("medium", rating("medium"), [], 0, True),
@@ -805,7 +815,14 @@ class CliTests(unittest.TestCase):
             {"id": 4, "name": "pr-risk-gate", "app": {"id": APP + 1}, "output": {"text": text.replace("high", "low")}},
             {"id": 5, "name": "pr-risk-gate", "output": {"text": text.replace("high", "low")}},
         ]}
-        code, out, _ = self.run_main(argv, [json.dumps(runs)])
+        code, out, calls = self.run_main(argv, [json.dumps(runs)])
+        self.assertEqual((code, json.loads(out)), (0, rating("high")))
+        self.assertIn("&filter=all&", calls[0][0][-1])  # GitHub lists only the newest run by default
+        # A later run with no rating, or with another PR's, does not hide this one: the author could re-roll it.
+        other_pr = gate.build_check_payload(POLICY, 8, HEAD, rating("low"), set(), True, "low", 0, merge_base=BASE)["output"]
+        later = [{"id": i, "name": "pr-risk-gate", "app": {"id": APP}, **o} for i, o in
+                 ((6, {"output": {"title": "gate error", "text": None}}), (7, {}), (8, {"output": other_pr}))]
+        code, out, _ = self.run_main(argv, [json.dumps({"check_runs": runs["check_runs"] + later})])
         self.assertEqual((code, json.loads(out)), (0, rating("high")))
         for bad in (json.dumps({"check_runs": []}), json.dumps({"check_runs": runs["check_runs"][:1]}),
                     json.dumps({"check_runs": runs["check_runs"][3:]}), "garbage"):
@@ -947,6 +964,61 @@ class AiApprovesWorkflowTests(unittest.TestCase):
         base = next(s for s in steps if s.startswith("Resolve the PR's current base"))
         self.assertLess(base.index("gate.py is-merged"), base.index("no pull request is attached"))
         self.assertEqual(sum("is-merged" in s for s in steps), 1)  # not in the last step: a fork run must post its failure
+
+
+class ResolveStepTests(unittest.TestCase):
+    """Runs the real script of the workflow's base lookup with a fake gh."""
+    GH = """#!/usr/bin/env bash
+case "$2" in
+  repos/o/r/pulls/50) printf '{"merged":false,"state":"open","head":{"sha":"%s"},"base":{"ref":"main"}}' "$HEAD_SHA" ;;
+  repos/o/r/git/ref/heads/main) echo "$BASE" ;;
+  repos/o/r/contents/.github/workflows/gate.yml?ref=main) echo "$NOW" ;;
+  repos/o/r/contents/.github/workflows/gate.yml?ref=oldsha) echo "$RAN" ;;
+  *) echo "no answer for $2" >&2; exit 1 ;;
+esac
+"""
+
+    def resolve(self, prs, attempt=1, ran="x", now="x"):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            step = next(s for s in f.read().split("\n      - name: ") if s.startswith("Resolve the PR's current base"))
+        script = textwrap.dedent(step.split("        run: |\n")[1].split("\n\n      #")[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("gh", self.GH), ("python3", "#!/usr/bin/env bash\necho false\n")):
+                with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+                os.chmod(os.path.join(tmp, name), 0o755)
+            output = os.path.join(tmp, "output")
+            env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"], "GITHUB_OUTPUT": output, "REPO": "o/r", "REPO_ID": "1",
+                   "PRS": json.dumps(prs), "HEAD_SHA": HEAD, "BASE": BASE, "DEFAULT_BRANCH": "main", "GITHUB_RUN_ATTEMPT": str(attempt),
+                   "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/gate.yml@refs/heads/main", "GITHUB_WORKFLOW_SHA": "oldsha", "RAN": ran, "NOW": now}
+            r = subprocess.run([shutil.which("bash"), "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True, check=False, timeout=60)
+            with open(output, encoding="utf-8") as f:
+                return r.returncode, dict(line.split("=", 1) for line in f.read().splitlines()), r.stdout
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    def test_takes_this_repositorys_pr_and_refuses_an_old_caller(self):
+        own, fork = {"number": 50, "base": {"repo": {"id": 1}}}, {"number": 7, "base": {"repo": {"id": 2}}}
+        passed = {"number": "50", "base_sha": BASE}
+        self.assertEqual(self.resolve([fork, own])[:2], (0, passed))
+        for prs in ([fork], [], None):
+            code, out, log = self.resolve(prs)
+            self.assertEqual((code, out), (1, {"number": ""}))
+            self.assertIn("no pull request is attached", log)
+        self.assertEqual(self.resolve([own], ran="old")[0], 0)  # a first attempt asks nothing
+        self.assertEqual(self.resolve([own], attempt=2)[:2], (0, passed))
+        code, _, log = self.resolve([own], attempt=2, ran="old")
+        self.assertEqual(code, 1)
+        self.assertIn("the caller workflow changed since this run", log)
+
+    def test_every_step_that_names_the_pr_uses_the_resolved_number(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, ".github", "workflows", "pr-gate.yml"), encoding="utf-8") as f:
+            steps = f.read().split("\n      - name: ")
+        for step in steps:
+            if '--pr "$PR_NUMBER"' in step:
+                self.assertIn("          PR_NUMBER: ${{ steps.pr.outputs.number }}\n", step)
+        self.assertNotIn("pull_requests[0]", "".join(steps))
 
 
 class EgressTests(unittest.TestCase):

@@ -15,6 +15,7 @@ import hashes
 A, B, C, EVIL = (c * 64 for c in "abce")
 PYPI = {"https://pypi.org/pypi/docutils/0.23/json": [(A, False)], "https://pypi.org/pypi/docutils/0.23.1/json": [(B, False), (C, False)],
         "https://pypi.org/pypi/bad/1.0/json": [(A, True)]}
+BINS = {"semver": {"semver": "bin/semver.js"}, "@types/node": "./cli.js"}
 NPM = {"https://registry.npmjs.org/semver/7.6.3": ("semver", "7.6.3", "sha512-good"),
        "https://registry.npmjs.org/@types%2Fnode/22.0.0": ("@types/node", "22.0.0", "sha512-types")}
 OLD = f"docutils==0.23 \\\n    --hash=sha256:{A}\n    # via readme-renderer\n"
@@ -25,7 +26,7 @@ def fetch(url):
     if url in PYPI:
         return {"urls": [{"digests": {"sha256": h}, "yanked": y} for h, y in PYPI[url]]}
     name, version, integrity = NPM[url]  # KeyError stands in for a 404
-    return {"name": name, "version": version, "dist": {"integrity": integrity}}
+    return {"name": name, "version": version, "dist": {"integrity": integrity}, "bin": BINS[name]}
 
 
 def lock(version=3, **packages):
@@ -96,6 +97,8 @@ class NpmTests(unittest.TestCase):
     def test_published_hashes_pass(self):
         base = lock(entries={"node_modules/semver": entry(version="7.6.2", integrity="sha512-old")})
         for name, entries in {"bump": {"node_modules/semver": entry()},
+                              "its own commands": {"node_modules/semver": entry(bin={"semver": "./bin/semver.js"}),
+                                                   "node_modules/@types/node": entry("@types/node", "22.0.0", "sha512-types", bin={"node": "cli.js"})},
                               "scoped": {"node_modules/@types/node": entry("@types/node", "22.0.0", "sha512-types")},
                               "nested": {"node_modules/a/node_modules/semver": entry()}}.items():
             with self.subTest(name):
@@ -108,6 +111,8 @@ class NpmTests(unittest.TestCase):
             "wrong hash": lock(entries={"node_modules/semver": entry(integrity="sha512-evil")}),
             "no hash": lock(entries={**good, "node_modules/b": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/b"}}),
             "two hashes": lock(entries={"node_modules/semver": entry(integrity="sha512-good sha512-evil")}),
+            "another command": lock(entries={"node_modules/semver": entry(bin={"semver": "bin/semver.js", "eslint": "bin/semver.js"})}),
+            "another file for the command": lock(entries={"node_modules/semver": entry(bin={"semver": "index.js"})}),
             "other host": lock(entries={"node_modules/semver": entry(resolved="https://evil.example/x.tgz")}),
             "host with the registry as a prefix": lock(entries={"node_modules/semver": entry(resolved="https://registry.npmjs.org.evil.example/x")}),
             "another package under this name": lock(entries={"node_modules/lodash": entry(name="semver")}),
@@ -131,6 +136,8 @@ class NpmTests(unittest.TestCase):
         others = {"wrong hash": NEW.replace(B, EVIL), "space form": f"evil==1.0 --hash sha256:{EVIL}\n",
                   "short form": f"evil==1.0 --ha=md5:{EVIL}\n", "split option": f"evil==1.0 --\\\nhash=md5:{EVIL}\n",
                   "split with backslashes on both lines": f"evil==1.0 --\\\n\\hash=md5:{EVIL}\n",
+                  "quoted option": f"""evil==1.0 -"-hash=sha256"":"{EVIL}\n""", "quoted dash": f"evil==1.0 '-'-hash=md5:{EVIL}\n",
+                  "escaped dash": f"evil==1.0 \\-\\-hash=md5:{EVIL}\n",
                   "UTF-16": "".join(c + "\0" for c in f"evil==1.0 --hash=sha256:{EVIL}\n"),
                   "coding comment": "# coding: utf-7\nevil==1.0 +AC0ALQ-hash\n"}
         for name, text in others.items():
