@@ -139,6 +139,8 @@ class NpmTests(unittest.TestCase):
                   "quoted option": f"""evil==1.0 -"-hash=sha256"":"{EVIL}\n""", "quoted dash": f"evil==1.0 '-'-hash=md5:{EVIL}\n",
                   "escaped dash": f"evil==1.0 \\-\\-hash=md5:{EVIL}\n",
                   "UTF-16": "".join(c + "\0" for c in f"evil==1.0 --hash=sha256:{EVIL}\n"),
+                  "two continuations in a row": f"evil==1.0 -\\\n\\\n-hash=sha2\\\n\\\n56:{EVIL}\n",
+                  "Latin-1 line end": f"evil==1.0 -\\\udc85-hash=sha2\\\udc8556:{EVIL}\n",
                   "UTF-16 with a line end of its own": "\udcff\udcfe" + "a\0=\0=\0001\0 \0-\0-\0\\\0\x28\x20h\0a\0s\0h\0",
                   "UTF-32": "\0\0\udcfe\udcff", "coding comment": "# coding: utf-7\nevil==1.0 +AC0ALQ-hash\n"}
         for name, text in others.items():
@@ -148,7 +150,7 @@ class NpmTests(unittest.TestCase):
     def test_a_long_hostile_line_is_read_in_time(self):
         start = time.monotonic()
         for text in ("a" * 50000, "a==1 ;" + " a" * 50000, "a==1 ; " + "a" * 50000, "a==1" + " --hash=sha256:" + "a" * 50000,
-                     "\\" * 50000 + "x", "#" + "coding" * 10000):
+                     "\\" * 50000 + "x", "\\\n" * 50000 + "x", "#" + "coding" * 10000):
             self.assertIsNot(check(("r.txt", "", text + "\n--hash=")), True)
         self.assertLess(time.monotonic() - start, 20)
 

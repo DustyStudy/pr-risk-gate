@@ -7,7 +7,7 @@ Levels:
 - `medium`: a behavior change in application code, a moderate-size change, or a change to a shared interface.
 - `low`: docs, comments, tests only, or a small change you can fully verify.
 
-`[CR]` in the diff usually stands for a carriage return inside a line. Python and JavaScript, among others, end the line there, and so a comment too: read what follows it as code of its own. Outside data and test files it has no good reason to be there.
+`[CR]` in the diff always stands for a carriage return inside a line (`[C R]` is ordinary text). Python and JavaScript, among others, end the line there, and so a comment too: read what follows it as code of its own. Outside data and test files it has no good reason to be there.
 
 You have no tools: judge from the diff alone. When unsure, pick the higher level.
 

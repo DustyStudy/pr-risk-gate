@@ -22,7 +22,7 @@ VERSION = r"[A-Za-z0-9][A-Za-z0-9.+!_-]*"
 # and only this spelling of --hash is accepted. "$" is left out because pip expands ${VARIABLES}.
 MARKER = r" ?; ?[^\s$-][^\s$]*(?: [^\s$-][^\s$]*)*"
 PINNED = re.compile(rf"({NAME})(?:\[[A-Za-z0-9._,-]*\])?==({VERSION})(?:{MARKER})?((?: --hash=sha256:[0-9a-f]{{64}})+)", re.ASCII)
-LINE_END = "(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])"  # where str.splitlines, and so pip, ends a line
+LINE_END = "(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029\udc85])"  # where str.splitlines, and so pip, ends a line; the last one under Latin-1
 NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9_~-][A-Za-z0-9._~-]*", re.ASCII)
 
 
@@ -34,7 +34,7 @@ def may_hold_pip_hashes(text):
     # pip decodes a file by its coding comment, so the option could be spelled in a way that does not show here.
     if any(re.match(r"\s*#.*coding[:=](?!\s*utf-8\b)", line, re.IGNORECASE) for line in text.split("\n")[:2]):
         return True
-    text = re.sub(rf"(?<!\\)\\+{LINE_END}\\*", "", text.replace("\0", ""))
+    text = re.sub(rf"(?<!\\)\\+(?:{LINE_END}\\+)*{LINE_END}\\*", "", text.replace("\0", ""))
     # pip splits the options like a shell does, so quotes and backslashes may sit inside them.
     return re.search(r"""-["'\\]*-["'\\]*h|sha(?:256|384|512):""", text) is not None
 

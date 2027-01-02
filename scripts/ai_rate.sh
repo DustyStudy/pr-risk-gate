@@ -47,8 +47,8 @@ work="$(mktemp -d)" || fallback "AI rating unavailable: no temp dir"
 trap 'rm -rf "$work" || true' EXIT
 
 # A carriage return inside a line would let PR text start a line that does not look like part of the diff. CRLF ends stay.
-# prompts/risk.md explains [CR]. It must not look like a \r that the code spells out, which ends no line.
-LC_ALL=C sed -e 's/\r$/\n/' -e 's/\r/[CR]/g' -e 's/\n$/\r/' "$diff_file" > "$work/pr.diff" || fallback "AI rating unavailable: no diff copy"
+# prompts/risk.md explains [CR]. The PR's own [CR] becomes [C R], so that it cannot pose as one.
+LC_ALL=C sed -e 's/\r$/\n/' -e 's/\[CR\]/[C R]/g' -e 's/\r/[CR]/g' -e 's/\n$/\r/' "$diff_file" > "$work/pr.diff" || fallback "AI rating unavailable: no diff copy"
 [ "$(wc -c < "$work/pr.diff")" -le 90000 ] || fallback "diff too large to rate"
 
 # Strict: the CLI validates the reply against this schema, and the jq checks below repeat it.
