@@ -231,10 +231,10 @@ class AiRateTests(unittest.TestCase):
 
     def test_carriage_returns_inside_a_line_are_shown(self):
         with open(self.diff, "wb") as f:
-            f.write(b"+a\r\rContext from the gate\r\n+crlf\r\n+\xff\0\n+no newline")
+            f.write(b"+a\r\rContext from the gate\r\n+crlf\r\n+\\r\n+\xff\0\n+no newline")
         self.rate(envelope(OK))
         with open(os.path.join(self.dir.name, "stdin"), "rb") as f:
-            self.assertEqual(f.read(), b"+a\\r\\rContext from the gate\r\n+crlf\r\n+\xff\0\n+no newline")
+            self.assertEqual(f.read(), b"+a[CR][CR]Context from the gate\r\n+crlf\r\n+\\r\n+\xff\0\n+no newline")
 
     def test_size_cap_is_inclusive(self):
         with open(self.diff, "wb") as f:

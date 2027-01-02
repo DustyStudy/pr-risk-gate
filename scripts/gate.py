@@ -203,6 +203,27 @@ def redact(text, policy):
     return re.sub(r"\[redacted\][A-Za-z0-9_+/=-]+", "[redacted]", LONG_TOKEN.sub("[redacted]", text))
 
 
+def rating_marker(rating, **binding):
+    """The rating as an HTML comment for the next run, always within TEXT_LIMIT: one that is not stored can be re-rolled.
+
+    Long or many reasons are cut. The prefixes in NOT_FOR_AI are shorter than any cut, and one such reason is always kept.
+    """
+    reasons = [str(r) for r in rating["deterministic"].get("reasons") or []]
+    if len(reasons) > 50:
+        unseen = next((r for r in reasons if r.startswith(NOT_FOR_AI)), reasons[0])
+        reasons = [unseen, *reasons[:48], f"and {len(reasons) - 48} more"]
+    for cut in (300, 60):
+        short = {**rating, **binding,
+                 "deterministic": {**rating["deterministic"], "reasons": [r[:cut] for r in reasons]},
+                 "ai": {**rating["ai"], "reason": str(rating["ai"].get("reason") or "")[:cut]}}
+        # Escape < and > so rating text cannot close the HTML comment; still valid JSON.
+        compact = json.dumps(short, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
+        marker = f"<!-- pr-risk-gate-rating: {compact} -->"
+        if len(marker) <= TEXT_LIMIT:
+            break
+    return marker
+
+
 def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, required, notes=(), *, merge_base):
     # The AI reason is free text and can quote a secret from the diff (R3): redact it for the summary and the marker.
     if rating["ai"].get("reason"):
@@ -224,12 +245,10 @@ def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, 
         "",
         "**Approvers:** " + (", ".join(_code(a) for a in sorted(approvers)) or "none"),
     ]
-    # Escape < and > so rating text cannot close the HTML comment; still valid JSON.
     # "pr" binds the cached rating to one PR: the same SHA can be the head of several PRs.
     # "policy" binds it to the policy it was rated under: a gate upgrade re-rates open PRs.
     # "base" binds it to the merge base the diff was taken from: a base that moves under the PR re-rates it.
-    compact = json.dumps({**rating, "pr": pr, "policy": policy_id(policy), "base": merge_base}, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
-    marker = f"<!-- pr-risk-gate-rating: {compact} -->"
+    marker = rating_marker(rating, pr=pr, policy=policy_id(policy), base=merge_base)
     return {
         "name": policy["check_name"],
         "head_sha": head_sha,
@@ -238,10 +257,9 @@ def build_check_payload(policy, pr, head_sha, rating, approvers, passed, final, 
         "output": {
             "title": f"{final} risk: {len(approvers)}/{required} approvals",
             "summary": "\n".join(lines)[:TEXT_LIMIT],
-            # Oversized rating: skip the cache marker (next run re-rates) rather than fail the POST.
-            # No answer from the AI: skip it too, so a re-run asks again.
+            # No answer from the AI: no marker, so a re-run asks again.
             "text": ("AI gave no rating, so it is not cached" if str(rating["ai"].get("reason")).startswith(AI_NO_ANSWER)
-                     else marker if len(marker) <= TEXT_LIMIT else "rating too large to cache"),
+                     else marker),
         },
     }
 

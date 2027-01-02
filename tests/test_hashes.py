@@ -139,7 +139,8 @@ class NpmTests(unittest.TestCase):
                   "quoted option": f"""evil==1.0 -"-hash=sha256"":"{EVIL}\n""", "quoted dash": f"evil==1.0 '-'-hash=md5:{EVIL}\n",
                   "escaped dash": f"evil==1.0 \\-\\-hash=md5:{EVIL}\n",
                   "UTF-16": "".join(c + "\0" for c in f"evil==1.0 --hash=sha256:{EVIL}\n"),
-                  "coding comment": "# coding: utf-7\nevil==1.0 +AC0ALQ-hash\n"}
+                  "UTF-16 with a line end of its own": "\udcff\udcfe" + "a\0=\0=\0001\0 \0-\0-\0\\\0\x28\x20h\0a\0s\0h\0",
+                  "UTF-32": "\0\0\udcfe\udcff", "coding comment": "# coding: utf-7\nevil==1.0 +AC0ALQ-hash\n"}
         for name, text in others.items():
             with self.subTest(name):
                 self.assertIsNot(check(good, ("dev.lock", "", text)), True)
@@ -177,7 +178,7 @@ class CliTests(unittest.TestCase):
 
             git("init", "-q", "-b", "main")
             git("config", "core.autocrlf", "false")
-            first = commit({"r.txt": OLD.encode(), "logo.png": b"\xff\xfe"})
+            first = commit({"r.txt": OLD.encode(), "logo.png": b"\xff\xd8"})
             second = commit({"r.txt": NEW.encode(), "logo.png": b"\xff\xff", "[r].md": b"x"})
             third = commit({"r.lock": NEW.encode() + b"# \xff\n"})
             self.assertEqual(run(first, second), "true\n")

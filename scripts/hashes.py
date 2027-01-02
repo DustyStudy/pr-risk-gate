@@ -28,10 +28,13 @@ NPM_NAME = re.compile(r"(?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9_~-][A-Za-z0-9._~-]*", 
 
 def may_hold_pip_hashes(text):
     """True if pip could find a hash option in this text. It takes any prefix of --hash, and joins lines on a backslash."""
+    # pip decodes UTF-16 and UTF-32 by the byte order mark, and the line ends and quotes below would not show in the bytes.
+    if text.startswith(("\udcff\udcfe", "\udcfe\udcff", "\0\0\udcfe\udcff")):
+        return True
     # pip decodes a file by its coding comment, so the option could be spelled in a way that does not show here.
     if any(re.match(r"\s*#.*coding[:=](?!\s*utf-8\b)", line, re.IGNORECASE) for line in text.split("\n")[:2]):
         return True
-    text = re.sub(rf"(?<!\\)\\+{LINE_END}\\*", "", text.replace("\0", ""))  # NULs: UTF-16 and UTF-32, which pip knows by the BOM
+    text = re.sub(rf"(?<!\\)\\+{LINE_END}\\*", "", text.replace("\0", ""))
     # pip splits the options like a shell does, so quotes and backslashes may sit inside them.
     return re.search(r"""-["'\\]*-["'\\]*h|sha(?:256|384|512):""", text) is not None
 
