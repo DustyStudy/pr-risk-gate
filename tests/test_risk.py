@@ -29,7 +29,8 @@ POLICY = {
          "globs": ["**/auth/**", "**/*auth*", "**/*auth*/**", "**/crypto/**", "**/secrets/**", "**/*iam*",
                    "**/*iam*/**", "**/*kms*", "**/*kms*/**", "**/*security_group*", "**/*security_group*/**",
                    "**/crypto.*", "**/*encrypt*", "**/*decrypt*", "**/secrets.*", "**/credentials.*", "**/.env",
-                   "**/.env.local", "**/.env.*.local", "**/.env.prod", "**/.env.production", "**/*.key", "**/*.p12",
+                   "**/.env.local", "**/.env.*.local", "**/.env.prod", "**/.env.production", "**/.env.staging", "**/.env.stage", "**/.env.stg", "**/.env.preprod", "**/.env.uat", "**/.env.qa", "**/.env.live", "**/.env.dev", "**/.env.development", "**/.env.test", "**/.env.testing", "**/.env.secret", "**/.env.secrets",
+                   "**/*.key", "**/*.p12",
                    "**/*.pfx", "**/*.jks", "**/*.keystore", "**/*.ppk", "**/id_rsa", "**/id_ecdsa", "**/id_ed25519",
                    "**/.netrc", "**/.pypirc", "**/.pgpass", "**/.git-credentials", "**/.htpasswd", "**/kubeconfig",
                    "**/*.tfstate*"]},
@@ -267,7 +268,7 @@ class ClassifyTest(unittest.TestCase):
                      ".pytest.ini", "tox.toml", "sitecustomize.py", ".pylintrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "lefthook.toml",
                      ".lintstagedrc.js", "mise.toml", ".vscode/mcp.json", ".gitlab/ci/build.yml", ".tekton/x.yaml",
                      ".gitea/workflows/x.yml", ".mergify.yml", "src/crypto.py", "src/encryption.py", "config/secrets.yaml",
-                     "credentials.json", ".env", ".env.production", "server.key", "id_rsa", "terraform.tfstate",
+                     "credentials.json", ".env", ".env.production", "app/.env.staging", ".env.development", "server.key", "id_rsa", "terraform.tfstate",
                      "serverless.yml", "Pulumi.yaml", "Pulumi.prod.yaml", "main.bicep", "user-data.tftpl", "lib/a.jar",
                      "native/x.so", "native/x.so.1", "web/a.wasm", "app.pyc"],
             "medium": ["Package.swift", "mix.lock", "deno.lock", "MODULE.bazel", "buildSrc/src/a.kt", ".prettierrc.js",
@@ -399,10 +400,23 @@ class ClassifyTest(unittest.TestCase):
 
     def test_a_bare_carriage_return_hides_code(self):
         for name, text, want in (("a.py", "# ok\rrun()", "high"), ("a.py", "# ok\r", "low"), ("a.py", "# ok\\rrun()", "low"),
-                                 ("a.txt", "10%\r20%", "low")):
+                                 ("a.js.tmpl", "// ok\rrun()", "high"), ("a.txt", "10%\r20%\x0c", "low"), ("LICENSE", "\x0c", "low"),
+                                 ("a.py", "\x0c", "low"), ("a.sql", "x\r\0", "low"), ("a.sql", "\0x\0\r\0", "low")):
             with self.subTest(name=name, text=text):
                 r = classify([("M", name)], [(name, 1, text)])
                 self.assertEqual((r["risk"], r["reasons"]), (want, [f"hidden Unicode control character in {name}:1"] if want == "high" else []))
+
+    def test_line_ends_that_only_pip_knows(self):
+        for name in ("requirements.txt", "app/constraints-dev.txt", "requirements.in"):
+            for end in "\r\v\f\x1c\x85\udc85\0":
+                with self.subTest(name=name, end=end):
+                    self.assertIn(f"hidden Unicode control character in {name}:1",
+                                  classify([("M", name)], [(name, 1, f"a==1 # ok{end}evil==1")])["reasons"])
+
+    def test_a_page_break_is_not_hidden(self):
+        for name, text in (("Makefile.in", "\x0c"), ("config.h.in", "a\x0cb"), ("CMakeLists.txt", "\x0c"), ("requirements.txt", "a==1\x0c\r")):
+            with self.subTest(name=name):
+                self.assertNotIn("hidden", " ".join(classify([("M", name)], [(name, 1, text)])["reasons"]))
 
     def test_hidden_unicode_is_high(self):
         for char in ("\u202e", "\u2066", "\U000e0041", "\u2028", "\u2029", "\u0085"):
@@ -412,13 +426,17 @@ class ClassifyTest(unittest.TestCase):
 
     def test_invisible_characters_that_carry_data_or_change_a_name(self):
         for text in ("eval(d(`\ufe01\ufe0a\U000e0120`))", "x`\U000e0150`", "const {a,\u3164} = req.query", "if (admin\u200d == 1)",
-                     "admin\u200c", "\u200b\u200c\u200b", "admin\u200d\u200d == 1", "admin\ufe0f", "admin\u034f", "a\u061c", "a\u180b", "a\u17b4"):
+                     "admin\u200c", "\u200b\u200c\u200b", "admin\u200d\u200d == 1", "admin\ufe0f", "admin\u034f", "a1\ufe0f", "a\u200d\ufe0f", "a\u200d\u034f",
+                     "d(`\U000e0200`)", "d(`\U000e0080`)", "d(`\u206a`)", "d(`\ufe01\u200b\ufe02`)", "d(`\u034f\u180b\u034f`)", "d(`\u200e\u200f\u200e`)", "d(`\u061c\u200e\u061c`)", "d(`\u00ad\u200b\u00ad`)",
+                     "a\u180b", "a\u17b4"):
             with self.subTest(text=ascii(text)):
                 self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["reasons"],
                                  ["hidden Unicode control character in a.js:1"])
         # Emoji, keycaps, Han variants, Persian, Hindi, a byte order mark, and what machine translation leaves behind.
         for text in ("\u2764\ufe0f ok", "1\ufe0f\u20e3", "\U0001f3f3\ufe0f\u200d\U0001f308", "\u845b\U000e0100", "\u0645\u06cc\u200c\u062e",
-                     "\u0915\u094d\u200d\u0937", "\ufeffusing System;", "x \u200b\u200b y", "word\u200b"):
+                     "\u0915\u094d\u200d\u0937", "\ufeffusing System;", "x \u200b\u200b y", "word\u200b", "x \u200b\u200b\u200b y", '"PDF\u061c"',
+                     "#\ufe0f\u20e3", "\u2764\ufe0f\u200d\U0001f525", "\u2764\ufe0f\u200b\u200b x",
+                     "\u0627\u200f \u200e(1)\u061c"):
             with self.subTest(text=ascii(text)):
                 self.assertEqual(classify([("M", "a.js")], [("a.js", 1, text)])["risk"], "low")
 
@@ -515,14 +533,15 @@ class ParseTest(unittest.TestCase):
 
     def test_text_file_renamed_to_code(self):
         for old, new, want in (("a.txt", "a.html", "medium"), ("a.md", "a.mdx", "medium"), ("a.html", "a.js", "medium"), ("a.html", "a.mdx", "low"),
-                               ("a.html", "a.txt", "low"), ("x.sh.disabled", "x.sh", "medium"), ("a.tmpl", "a.py", "medium"),
+                               ("a.html", "a.txt", "low"), ("x.sh.disabled", "x.sh", "medium"), ("a.tmpl", "a.py", "medium"), ("a.png", "a.py", "medium"), ("a.png", "a.jpg", "low"),
+                               ("a.pdf", "a.pdf.bak", "low"),
                                ("docs/sample.txt", "src/run.py", "medium"), ("a.sh.sample", "a.sh", "medium"), ("run.txt", "run", "medium"),
                                ("a.txt", "a.md", "low"), ("LICENSE.txt", "LICENSE", "low"), ("a.js", "a.tsx", "low"),
                                ("docs/run.py", "src/run.py", "low")):
             with self.subTest(old=old, new=new):
                 r = classify(risk.parse_name_status(f"R090\0{old}\0{new}\0"))
                 self.assertEqual((r["risk"], r["files"]), (want, 1))
-                self.assertEqual(r["reasons"], [f"text file under a name of another type: {new}"] if want == "medium" else [])
+                self.assertEqual(r["reasons"], [f"text or binary file under a name of another type: {new}"] if want == "medium" else [])
 
     def test_raw_records_and_submodule_pointers(self):
         out = (":100644 100644 aaa bbb M\0a.py\0"
@@ -796,13 +815,14 @@ class CliTest(unittest.TestCase):
                 base = head
 
     def test_a_new_or_moved_symlink_is_rated_by_what_it_brings_in(self):
-        for path in ("tools/ci/deploy.sh", "notes/run.txt", "docs/a.md", "deep/.claude/settings.json"):
+        for path in ("tools/ci/deploy.sh", "notes/run.txt", "docs/a.md", "w.old/x.md", "deep/.claude/settings.json"):
             self.write(path, "x\n")
         self.git("add", "-A")
         self.git("commit", "-q", "--no-verify", "-m", "files")
         base = self.git("rev-parse", "HEAD").strip()
         for name, target, want in (("scripts", "tools", "high"), ("run.py", "notes/run.txt", "medium"), ("README", "docs/a.md", "low"),
-                                   ("x", "docs", "low"), ("y", "deep", "high"), ("gone", "nowhere", "low"), ("self", "self", "low")):
+                                   ("x", "docs", "low"), ("y", "deep", "high"), ("gone", "nowhere", "low"), ("gone.py", "gone.txt", "medium"), ("w.d", "w.old", "low"),
+                                   ("out", "../repo/tools", "high"), ("abs", "/srv", "high"), ("up", "..", "high"), ("self", "self", "low")):
             with self.subTest(name=name):
                 self.link(name, target)
                 self.git("commit", "-q", "--no-verify", "-m", "link")
@@ -810,6 +830,16 @@ class CliTest(unittest.TestCase):
                 r = json.loads(self.run_cli(base, head).stdout)
                 self.assertEqual((r["risk"], r["files"]), (want, 1), r)
                 base = head
+
+    def test_a_symlink_changed_and_restored_is_high(self):
+        self.link("dl", "docs")
+        self.git("commit", "-q", "--no-verify", "-m", "a")
+        base = self.git("rev-parse", "HEAD").strip()
+        for target in ("/etc", "docs"):
+            self.link("dl", target)
+            self.git("commit", "-q", "--no-verify", "-m", target)
+        r = json.loads(self.run_cli(base, self.git("rev-parse", "HEAD").strip()).stdout)
+        self.assertEqual((r["risk"], r["files"], set(r["reasons"])), ("high", 0, {"changed and undone inside the PR: dl"}))
 
     def test_a_symlink_to_the_root_names_every_file(self):
         self.link(".claude", ".")

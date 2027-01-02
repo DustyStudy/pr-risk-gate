@@ -17,7 +17,7 @@ Claude does not approve, and the human count applies, when:
 
 - the verdict is `CHANGES`, which includes every AI error, timeout and diff over 60,000 bytes. This fails the check whoever approves;
 - the verdict is `MAJOR`: a person has to approve, see [Major versions](#major-versions);
-- the rules found a possible secret in an added line, a changed submodule or Git LFS pointer, or a change that the PR undoes again: Claude cannot see that content. The same goes for a hidden Unicode character: what the text shows is not what runs;
+- the rules found a possible secret in an added line, a changed submodule or Git LFS pointer, a symlink that leaves the repository, a text or binary file renamed or linked to a code name, or a change that the PR undoes again: Claude cannot see that content. The same goes for a hidden Unicode character: what the text shows is not what runs;
 - a person with write access has requested changes and has not since approved. A dismissed review counts the same, because the PR author can dismiss one; so does an approval that GitHub dismissed on a push, until that person approves again;
 - Claude's approval of this commit was dismissed, by a person or by GitHub. It approves again only after a new push.
 

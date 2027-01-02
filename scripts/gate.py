@@ -23,7 +23,8 @@ TEXT_LIMIT = 65535  # GitHub cap on check run output.summary and output.text
 HUMAN_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 # How risk.py starts the reasons that Claude's PASS never covers.
 NOT_FOR_AI = ("possible secret in ", "submodule pointer changed: ", "Git LFS pointer changed: ",
-              "changed and undone inside the PR: ", "hidden Unicode control character in ")
+              "changed and undone inside the PR: ", "hidden Unicode control character in ",
+              "symlink that leaves the repository: ", "text or binary file under a name of another type: ")
 DEFAULT_CHECK_NAME = "pr-risk-gate"  # used when the policy file cannot be read; matches policy.check_name
 WRITE_PERMISSIONS = ("admin", "maintain", "write")
 # What gh_api itself raises: gh failed, gh missing, or output that is not JSON.

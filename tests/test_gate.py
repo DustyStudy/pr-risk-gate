@@ -485,6 +485,9 @@ class CliTests(unittest.TestCase):
         undone["deterministic"]["reasons"] = ["changed and undone inside the PR: .github/workflows/x.yml"]
         hidden = rating("high")
         hidden["deterministic"]["reasons"] = ["hidden Unicode control character in a.py:3"]
+        outside, renamed = rating("high"), rating("medium")
+        outside["deterministic"]["reasons"] = ["symlink that leaves the repository: scripts"]
+        renamed["deterministic"]["reasons"] = ["text or binary file under a name of another type: run.py"]
         submodule = rating("high")
         submodule["deterministic"]["reasons"] = ["submodule pointer changed: vendor/lib"]
         cases = (  # (ai_approves, rating, reviews, exit code, the App posts an approval)
@@ -492,6 +495,8 @@ class CliTests(unittest.TestCase):
             ("high", submodule, [], 1, False),
             ("high", undone, [], 1, False),
             ("high", hidden, [], 1, False),
+            ("high", outside, [], 1, False),
+            ("high", renamed, [], 1, False),
             ("none", rating("low"), [], 0, False),
             ("medium", rating("low"), [], 0, True),
             ("medium", rating("medium"), [], 0, True),
