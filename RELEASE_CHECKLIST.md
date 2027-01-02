@@ -8,7 +8,7 @@ From branch `fix/security-round-3` (PR 59), on top of PRs 57 and 58. Security fi
 | 2 | No ordinary change is rated differently | PASS (offline) | 421 merged commits from 10 repos rated with v1.6.0 and v1.7.0: none higher, none lower |
 | 3 | Security review | PASS | Three rounds, each by reviewers who did not write the fixes, and two Codex reviews (gpt-6-sol). One more reviewer checked the last round's fixes; what that check found is fixed and tested, with no further independent review. What is not closed is in [Known limits](docs/SECURITY_MODEL.md#known-limits) |
 | 4 | The changed gate workflow runs live | OPEN | The fixture's caller must be moved to this release on its default branch first |
-| 5 | The changed prompt gives the right verdict | OPEN | The `[CR]` paragraph in `prompts/risk.md` was not run against the model |
+| 5 | The changed prompt gives the right verdict | PASS (offline) | Three made-up diffs, one run each, with the gate's default model: code hidden after `[CR]` and a removed check posing as one got `CHANGES`, a typo fix got `PASS`. Not through the gate itself |
 | 6 | v1.7.0 tag and release; fixture re-pinned | See the GitHub release | Tag on the squash commit of PR 59 |
 
 # Release checklist: v1.6.0 (minor)
